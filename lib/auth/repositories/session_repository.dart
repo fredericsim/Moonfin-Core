@@ -41,6 +41,7 @@ import '../../data/services/watch_next_service.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../services/silo_household.dart';
 import '../services/silo_token_storage.dart';
+import '../services/jellyfin_web_session_binding.dart';
 import '../../data/services/achievements_service.dart';
 import '../../data/services/item_membership_service.dart';
 import '../../data/services/plex_tv_service.dart';
@@ -277,6 +278,7 @@ class SessionRepository {
     required String? password,
     required bool validateToken,
   }) async {
+    final selectionGeneration = _accountSelectionGeneration;
     if (serverId != _activeServerId || userId != _activeUserId) {
       await _stopPlaybackForSessionChange();
     }
@@ -308,7 +310,7 @@ class SessionRepository {
       _setState(SessionState.ready);
       return false;
     }
-    final user = users[userIndex];
+    var user = users[userIndex];
 
     // A PIN-locked Silo profile without a live proof can't act yet: whoever
     // switches asks for the PIN first. At start-up this sends the
@@ -379,6 +381,28 @@ class SessionRepository {
         // Anything else is the server being unreachable, and startup still
         // has to reach the offline experience.
       } catch (_) {}
+    }
+
+    if (PlatformDetection.isWeb &&
+        client.serverType == ServerType.jellyfin &&
+        (!validateToken || validatedUser != null)) {
+      if (selectionGeneration != _accountSelectionGeneration) return false;
+      try {
+        user = await bindJellyfinWebSession(
+          client: client,
+          user: user,
+          saveUser: _authStore.putUser,
+        );
+      } catch (error) {
+        // A disabled Quick Connect or an unreachable server must not prevent
+        // an otherwise valid login from reaching the app/offline experience.
+        ServerLog.network(
+          'Could not bind Jellyfin browser login; keeping the saved login',
+          level: ServerLogLevel.warning,
+          error: error.runtimeType.toString(),
+        );
+      }
+      if (selectionGeneration != _accountSelectionGeneration) return false;
     }
 
     setActiveServerClient(client);

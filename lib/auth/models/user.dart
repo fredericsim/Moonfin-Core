@@ -21,6 +21,11 @@ class PrivateUser extends User {
   final String serverId;
   final String accessToken;
 
+  /// Device identity verified when Jellyfin issued this token. Browser sockets
+  /// inherit the token's identity rather than the REST Authorization headers.
+  final String? jellyfinSessionDeviceId;
+  final String? jellyfinSessionClient;
+
   /// A Plex user's own plex.tv token, which lists and switches Plex Home
   /// members. Their server token is [accessToken].
   final String? plexToken;
@@ -56,6 +61,8 @@ class PrivateUser extends User {
     required this.serverId,
     required this.accessToken,
     required this.lastUsed,
+    this.jellyfinSessionDeviceId,
+    this.jellyfinSessionClient,
     this.plexToken,
     this.imageTag,
     this.isAdministrator = false,
@@ -70,6 +77,8 @@ class PrivateUser extends User {
   Map<String, dynamic> toJson() => {
         'name': name,
         'accessToken': accessToken,
+        'jellyfinSessionDeviceId': ?jellyfinSessionDeviceId,
+        'jellyfinSessionClient': ?jellyfinSessionClient,
         'plexToken': ?plexToken,
         'lastUsed': lastUsed.toIso8601String(),
         'imageTag': imageTag,
@@ -94,6 +103,8 @@ class PrivateUser extends User {
       name: json['name'] as String? ?? '',
       serverId: serverId,
       accessToken: json['accessToken'] as String? ?? '',
+      jellyfinSessionDeviceId: _nonEmpty(json['jellyfinSessionDeviceId']),
+      jellyfinSessionClient: _nonEmpty(json['jellyfinSessionClient']),
       plexToken: json['plexToken'] as String?,
       lastUsed: DateTime.tryParse(json['lastUsed'] as String? ?? '') ??
           DateTime.now(),
@@ -116,6 +127,8 @@ class PrivateUser extends User {
     String? name,
     String? serverId,
     String? accessToken,
+    String? jellyfinSessionDeviceId,
+    String? jellyfinSessionClient,
     String? plexToken,
     DateTime? lastUsed,
     String? imageTag,
@@ -132,6 +145,14 @@ class PrivateUser extends User {
       name: name ?? this.name,
       serverId: serverId ?? this.serverId,
       accessToken: accessToken ?? this.accessToken,
+      jellyfinSessionDeviceId: jellyfinSessionDeviceId ??
+          (accessToken != null && accessToken != this.accessToken
+              ? null
+              : this.jellyfinSessionDeviceId),
+      jellyfinSessionClient: jellyfinSessionClient ??
+          (accessToken != null && accessToken != this.accessToken
+              ? null
+              : this.jellyfinSessionClient),
       plexToken: plexToken ?? this.plexToken,
       lastUsed: lastUsed ?? this.lastUsed,
       imageTag: imageTag ?? this.imageTag,
