@@ -36,8 +36,10 @@ import 'l10n/app_localizations.dart';
 import 'l10n/current_app_localizations.dart';
 import 'preference/preference_constants.dart' show GlassSettledQuality;
 import 'preference/user_preferences.dart';
+import 'platform/browser_history.dart';
 import 'syncplay/syncplay_manager.dart';
 import 'ui/navigation/app_router.dart';
+import 'ui/navigation/browser_history.dart';
 import 'ui/navigation/deferred_route_pop.dart';
 import 'ui/navigation/deep_link_navigator.dart';
 import 'ui/navigation/destinations.dart';
@@ -88,6 +90,13 @@ class MoonfinApp extends StatefulWidget {
 }
 
 class _MoonfinAppState extends State<MoonfinApp> {
+  late final BrowserHistory? _browserHistory = kIsWeb
+      ? BrowserHistory(
+          appRouter,
+          go: goBrowserHistory,
+          read: readBrowserHistory,
+        )
+      : null;
   late final UserPreferences _prefs;
   late final AppThemeController _themeController;
   final DeepLinkService _deepLinks = DeepLinkService();
@@ -226,6 +235,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
 
   @override
   void dispose() {
+    _browserHistory?.dispose();
     _prefs.removeListener(_syncThemeFromPrefs);
     _prefs.removeListener(_syncLocaleFromPrefs);
     _prefs.removeListener(_syncIdiomFromPrefs);
@@ -248,7 +258,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
               onGenerateTitle: (context) =>
                   AppLocalizations.of(context).appTitle,
               theme: AppTheme.buildTheme(_themeController.activeSpec),
-              routerConfig: appRouter,
+              routerConfig: _browserHistory?.config ?? appRouter,
               debugShowCheckedModeBanner: false,
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,

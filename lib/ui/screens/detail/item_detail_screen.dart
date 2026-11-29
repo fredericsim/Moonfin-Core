@@ -152,6 +152,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/signed_in_server_features.dart';
 import 'detail_layout_metrics.dart';
 import 'play_item_on_screen.dart';
+import 'open_episode_details.dart';
 
 const _textShadows = [Shadow(blurRadius: 4, color: Colors.black54)];
 
@@ -15934,7 +15935,7 @@ class _EpisodeListCardState extends State<_EpisodeListCard>
       playItemOnScreen(context);
       return;
     }
-    _openEpisodeDetails(
+    openEpisodeDetails(
       context,
       widget.episode,
       contextSeasonId: widget.contextSeasonId,
@@ -16167,25 +16168,6 @@ class _EpisodeListCardState extends State<_EpisodeListCard>
   }
 }
 
-/// With [replacePage] the episode takes the current page's place, so Back
-/// leaves the run of episodes in one press.
-void _openEpisodeDetails(
-  BuildContext context,
-  AggregatedItem episode, {
-  String? contextSeasonId,
-  bool replacePage = false,
-}) {
-  final location = Destinations.item(
-    episode.id,
-    serverId: episode.serverId,
-    seasonContext: seasonContextParam(
-      contextSeasonId: contextSeasonId,
-      episodeSeasonId: episode.seasonId,
-    ),
-  );
-  replacePage ? context.pushReplacement(location) : context.push(location);
-}
-
 class DetailNextUpCard extends StatefulWidget {
   final AggregatedItem episode;
   final ImageApi imageApi;
@@ -16215,7 +16197,7 @@ class DetailNextUpCard extends StatefulWidget {
 class DetailNextUpCardState extends State<DetailNextUpCard>
     with FocusStateMixin {
   void _open() {
-    _openEpisodeDetails(
+    openEpisodeDetails(
       context,
       widget.episode,
       contextSeasonId: widget.contextSeasonId,
@@ -16475,7 +16457,7 @@ class DetailEpisodeCardState extends State<DetailEpisodeCard>
       playItemOnScreen(context);
       return;
     }
-    _openEpisodeDetails(
+    openEpisodeDetails(
       context,
       widget.episode,
       contextSeasonId: widget.contextSeasonId,

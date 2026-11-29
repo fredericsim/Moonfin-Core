@@ -40,6 +40,7 @@ import '../detail_layout_metrics.dart';
 import '../detail_page.dart';
 import '../item_detail_screen.dart';
 import '../play_item_on_screen.dart';
+import '../open_episode_details.dart';
 
 enum _Tab {
   overview,
@@ -707,7 +708,12 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       playItemOnScreen(context);
       return;
     }
-    context.push(Destinations.item(episode.id, serverId: episode.serverId));
+    openEpisodeDetails(
+      context,
+      episode,
+      contextSeasonId: _vm.item?.type == 'Season' ? _vm.item?.id : null,
+      replacePage: _vm.item?.type == 'Episode',
+    );
   }
 
   void _requestSeason(AggregatedItem season) {
