@@ -1,15 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:moonfin/util/season_queue_context.dart';
 
 import '../../../../../data/models/aggregated_item.dart';
 import '../../../../../data/viewmodels/item_detail_view_model.dart';
 import '../../../../../l10n/app_localizations.dart';
 import '../../../../../preference/user_preferences.dart';
 import '../../../../../util/artwork_request_size.dart';
-import '../../../../navigation/destinations.dart';
 import '../../../../widgets/focus/context_menu_sheet.dart';
 import '../../../../widgets/focus/hub_focus_memory.dart';
 import '../../../../../util/focus/scroll_utils.dart';
@@ -19,6 +16,7 @@ import '../../../../widgets/sliding_pill_tabs.dart';
 import '../../detail_episode_images.dart';
 import '../../detail_layout_metrics.dart';
 import '../../play_item_on_screen.dart';
+import '../../open_episode_details.dart';
 import 'minimalist_episode_card.dart';
 
 /// The gap between the season tabs and the rail under them.
@@ -181,15 +179,12 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
       playItemOnScreen(context);
       return;
     }
-    final location = Destinations.item(
-      episode.id,
-      serverId: episode.serverId,
-      seasonContext: seasonContextParam(
-        contextSeasonId: _isSeason ? _vm.item?.id : null,
-        episodeSeasonId: episode.seasonId,
-      ),
+    openEpisodeDetails(
+      context,
+      episode,
+      contextSeasonId: _isSeason ? _vm.item?.id : null,
+      replacePage: _isEpisode,
     );
-    _isEpisode ? context.pushReplacement(location) : context.push(location);
   }
 
   /// The room under the still. Measured rather than guessed, or a larger user

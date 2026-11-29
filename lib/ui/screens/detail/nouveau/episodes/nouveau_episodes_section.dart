@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:moonfin/util/season_queue_context.dart';
 
 import '../../../../../data/models/aggregated_item.dart';
 import '../../../../../data/viewmodels/item_detail_view_model.dart';
@@ -13,7 +11,6 @@ import '../../../../../util/focus/scroll_utils.dart';
 import '../../../../../util/item_watch_state.dart';
 import '../../../../../util/overview_text.dart';
 import '../../../../../util/platform_detection.dart';
-import '../../../../navigation/destinations.dart';
 import '../../../../widgets/focus/context_menu_sheet.dart';
 import '../../../../widgets/focus/hub_focus_memory.dart';
 import '../../../../widgets/focus/locked_focus_row.dart';
@@ -21,6 +18,7 @@ import '../../../../widgets/scroll_edge_arrows.dart';
 import '../../../../widgets/seerr/seerr_image_urls.dart';
 import '../../../../widgets/seerr/seerr_item_status.dart';
 import '../../item_detail_screen.dart';
+import '../../open_episode_details.dart';
 import '../shared/nouveau_landscape_media_card.dart';
 import '../shared/nouveau_spacing.dart';
 import 'nouveau_season_selector.dart';
@@ -564,15 +562,11 @@ class NouveauEpisodesSectionState extends State<NouveauEpisodesSection> {
       _playEpisode(context, episode);
       return;
     }
-    context.push(
-      Destinations.item(
-        episode.id,
-        serverId: episode.serverId,
-        seasonContext: seasonContextParam(
-          contextSeasonId: _isSeason ? _vm.item?.id : null,
-          episodeSeasonId: episode.seasonId,
-        ),
-      ),
+    openEpisodeDetails(
+      context,
+      episode,
+      contextSeasonId: _isSeason ? _vm.item?.id : null,
+      replacePage: _vm.item?.type == 'Episode',
     );
   }
 

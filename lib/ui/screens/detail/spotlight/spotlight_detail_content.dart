@@ -48,6 +48,7 @@ import '../item_detail_screen.dart'
         selectedMediaSourceForItem,
         technicalDetailsFor;
 import '../play_item_on_screen.dart';
+import '../open_episode_details.dart';
 import 'spotlight_cards.dart';
 import 'spotlight_images.dart';
 import 'spotlight_landscape_layout.dart';
@@ -376,6 +377,13 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
               title: entry.name,
             ),
           );
+        } else if (entry.type == 'Episode') {
+          openEpisodeDetails(
+            context,
+            entry,
+            contextSeasonId: item.type == 'Season' ? item.id : null,
+            replacePage: item.type == 'Episode',
+          );
         } else {
           final location = Destinations.itemOrPhoto(
             entry.id,
@@ -383,11 +391,7 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
             type: entry.type,
             channelId: entry.channelId,
           );
-          // One episode to the next takes this page's place, so Back leaves
-          // the run of episodes in one press.
-          item.type == 'Episode' && entry.type == 'Episode'
-              ? context.pushReplacement(location)
-              : context.push(location);
+          context.push(location);
         }
       }),
       openPerson: (personId) => _closeModalThen(() {
