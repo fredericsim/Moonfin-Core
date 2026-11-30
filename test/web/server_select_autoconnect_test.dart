@@ -212,6 +212,7 @@ void main() {
   testWidgets('OIDC credentials open Home before the sign-in fallback', (
     tester,
   ) async {
+    var switched = false;
     final client = _Client();
     final users = _Users();
     when(
@@ -226,7 +227,10 @@ void main() {
         .thenAnswer((_) async => const ServerUser(id: 'user', name: 'Viewer'));
     when(
       () => session.switchCurrentSession(serverId: server.id, userId: 'user'),
-    ).thenAnswer((_) async => true);
+    ).thenAnswer((_) async {
+      switched = true;
+      return true;
+    });
     web.window.sessionStorage.setItem(
       'moonfin_bootstrap_credentials',
       jsonEncode({
@@ -235,8 +239,19 @@ void main() {
         'userId': 'user',
       }),
     );
-    await open(tester);
+    final router = await open(tester);
     await finishConnection(tester, server);
+    // Persistence can cross the browser's real async queue as well as the
+    // widget clock. Wait for sign-in, checking that no fallback route wins.
+    for (var turn = 0; turn < 20 && !switched; turn++) {
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        isNot(Destinations.server),
+      );
+      await tester.runAsync(() => pumpEventQueue(times: 1));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
     expect(find.text('Signed in'), findsOneWidget);
     verify(
       () => session.switchCurrentSession(serverId: server.id, userId: 'user'),
