@@ -486,10 +486,13 @@ class SessionRepository {
 
     if (selectionGeneration != _accountSelectionGeneration) return false;
     final committedToken = user.accessToken.isNotEmpty ? user.accessToken : accessToken;
-    if (server.serverType == ServerType.jellyfin &&
-        !await _authStore.markSessionCommitted(serverId, userId, committedToken)) {
-      _setState(SessionState.ready);
-      return false;
+    if (server.serverType == ServerType.jellyfin) {
+      if (!await _authStore.markSessionCommitted(serverId, userId, committedToken)) {
+        _setState(SessionState.ready);
+        return false;
+      }
+    } else {
+      await _authStore.recordAccountSelection();
     }
     if (selectionGeneration != _accountSelectionGeneration) return false;
     _committedAuthentication = (

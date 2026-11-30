@@ -60,11 +60,17 @@ class AuthenticationStore {
   Future<void> _update(
     bool Function(Map<String, dynamic>) updateServers, {
     void Function()? onCommitted,
+    bool recordAccountSelection = false,
   }) {
     final write = _pendingWrite.then((_) async {
       final servers = _servers;
       if (!updateServers(servers)) return;
-      final nextData = {..._data, 'servers': servers};
+      final nextData = {
+        ..._data,
+        'servers': servers,
+        if (recordAccountSelection)
+          'accountSelectionRevision': accountSelectionRevision + 1,
+      };
       await _save(nextData);
       // Readers, including library aggregation, see only committed credentials.
       _data = nextData;
@@ -90,6 +96,14 @@ class AuthenticationStore {
       );
     }).toList();
   }
+
+  /// Advances only when a session switch commits, independently of the two
+  /// last-account preference fields that an interrupted import can leave mixed.
+  int get accountSelectionRevision =>
+      _data['accountSelectionRevision'] as int? ?? 0;
+
+  Future<void> recordAccountSelection() =>
+      _update((_) => true, recordAccountSelection: true);
 
   Server? getServer(String serverId) {
     final raw = _servers[serverId];
@@ -221,7 +235,7 @@ class AuthenticationStore {
       servers[serverId] = serverData;
       marked = true;
       return true;
-    });
+    }, recordAccountSelection: true);
     return marked;
   }
 
@@ -231,13 +245,20 @@ class AuthenticationStore {
   Future<void> removeUserIfTokenMatches(
     String serverId,
     String userId,
-    String token,
-  ) => _removeUser(serverId, userId, expectedToken: token);
+    String token, {
+    bool preserveCommitted = false,
+  }) => _removeUser(
+    serverId,
+    userId,
+    expectedToken: token,
+    preserveCommitted: preserveCommitted,
+  );
 
   Future<void> _removeUser(
     String serverId,
     String userId, {
     String? expectedToken,
+    bool preserveCommitted = false,
   }) {
     String? removedAccount;
     return _update(
@@ -252,6 +273,11 @@ class AuthenticationStore {
         final previous = users[userId];
         if (expectedToken != null &&
             (previous is! Map || previous['accessToken'] != expectedToken)) {
+          return false;
+        }
+        if (preserveCommitted &&
+            previous is Map &&
+            previous['sessionCommitted'] == true) {
           return false;
         }
         final removed = users.remove(userId);

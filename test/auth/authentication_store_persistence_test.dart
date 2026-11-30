@@ -193,6 +193,33 @@ void main() {
     expect(emptyStore.getUsers('server'), isEmpty);
     expect((await _openStore()).getUsers('server'), isEmpty);
   });
+  test(
+    'account selection revisions persist only after successful commits',
+    () async {
+      expect(store.accountSelectionRevision, 0);
+      expect(
+        await store.markSessionCommitted('server', 'viewer', 'wrong-token'),
+        false,
+      );
+      expect(store.accountSelectionRevision, 0);
+      expect(
+        await store.markSessionCommitted('server', 'viewer', 'old-token'),
+        true,
+      );
+      expect((await _openStore()).accountSelectionRevision, 1);
+      await store.recordAccountSelection();
+      expect((await _openStore()).accountSelectionRevision, 2);
+      platform.onWrite = () async => false;
+      await expectLater(store.recordAccountSelection(), throwsStateError);
+      await expectLater(
+        store.markSessionCommitted('server', 'viewer', 'old-token'),
+        throwsStateError,
+      );
+      expect(store.accountSelectionRevision, 2);
+      expect((await _openStore()).accountSelectionRevision, 2);
+    },
+  );
+
   for (final action in ['remove', 'restore', 'commit']) {
     test(
       'queued handoff $action rechecks the token after a newer write',

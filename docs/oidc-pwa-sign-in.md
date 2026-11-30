@@ -95,9 +95,15 @@ The original rollback snapshot belongs to the shared exchange and is persisted
 with the pending request before credentials are imported. It survives screen
 replacements and cold restarts; rejection, cancellation, or expiry restores the
 previous saved profile and last-account selection without changing a newer
-sign-in. If the snapshot cannot be saved, import waits for a retry. Cancelled
-requests retain their snapshot and a cancellation marker until restoration
-finishes, so restarting during cleanup cannot resume the rejected sign-in.
+sign-in. Recovery recognizes partially written server/user selectors and finishes
+restoring them before restoring profile tokens. Successful session switches
+persist a selection revision so a newer selection wins even when its server/user
+pair matches an interrupted write. If the snapshot cannot be saved, import waits
+for a retry. Cancelled requests retain their snapshot, staged credentials, and a
+cancellation marker
+until restoration and matching saved-profile removal finish. Failed local writes
+keep that journal for recovery after restart, and queued removal preserves tokens
+adopted by a successful profile selection.
 Startup waits for cleanup before auto-login reads the saved profile. A
 replacement that reaches expiry while another screen owns completion keeps
 checking until the lease ends, then
@@ -132,8 +138,9 @@ they do not prove real Google account-session reuse or physical-device behavior.
 Observed local results:
 
 - The auth/login/web regression suite passed: **287 passed, one skipped**.
-- The latest focused sign-in, session, and storage suite passed: **206 passed**, covering
-  cold-restart rollback and account selection, interrupted cleanup,
+- The latest focused sign-in, session, and storage suite passed: **216 passed**, covering
+  partial selector recovery, interrupted/failed profile removal, concurrent
+  profile adoption, cold-restart rollback and account selection, interrupted cleanup,
   queued persistence, browser-session binding, interrupted-import rollback and expiry during another screen's lease,
   durable adoption across restart and navigation,
   inactive-profile restoration and rejection cleanup races,

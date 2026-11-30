@@ -110,11 +110,17 @@ class _AuthenticationSnapshot {
               serverId: preferences.savedLastServerId,
               userId: preferences.savedLastUserId,
             ),
+      GetIt.instance.isRegistered<AuthenticationStore>()
+          ? GetIt.instance<AuthenticationStore>().accountSelectionRevision
+          : 0,
     );
   }
 
-  _AuthenticationSnapshot._(this.profiles, this.lastAccount)
-    : client = GetIt.instance.isRegistered<MediaServerClient>()
+  _AuthenticationSnapshot._(
+    this.profiles,
+    this.lastAccount,
+    this.selectionRevision,
+  ) : client = GetIt.instance.isRegistered<MediaServerClient>()
           ? GetIt.instance<MediaServerClient>()
           : null,
       user = GetIt.instance.isRegistered<UserRepository>()
@@ -141,10 +147,12 @@ class _AuthenticationSnapshot {
               serverId: last['serverId'] as String,
               userId: last['userId'] as String,
             ),
+      json['selectionRevision'] as int? ?? 0,
     );
   }
 
   Map<String, dynamic> toJson() => {
+    'selectionRevision': selectionRevision,
     'profiles': [
       for (final profile in profiles)
         {
@@ -163,6 +171,7 @@ class _AuthenticationSnapshot {
   late final String? userId;
   final List<PrivateUser> profiles;
   final ({String serverId, String userId})? lastAccount;
+  final int selectionRevision;
 }
 
 AuthenticationPreferences? get _authenticationPreferences =>
@@ -333,11 +342,17 @@ class OidcPwaHandoffService {
     }
   }
 
-  void _markCancelled(OidcPwaHandoff handoff) {
+  void _markCancelled(OidcPwaHandoff handoff, {Map<String, dynamic>? auth}) {
     _exchanges._retired.add(_key(handoff));
     final stored = _pendingJson();
     if (stored != null && _matches(stored, handoff)) {
-      _writePending(jsonEncode({...stored, 'cancelled': true}));
+      _writePending(
+        jsonEncode({
+          ...stored,
+          'auth': ?auth,
+          'cancelled': true,
+        }),
+      );
     }
   }
 
@@ -435,20 +450,11 @@ class OidcPwaHandoffService {
     } finally {
       if (identical(exchange.completionOwner, owner)) {
         if (processed && exchange.rejected) {
-          // Retire before yielding for rollback. Keep the lease until rollback
-          // finishes so neither redelivery nor cancellation can interleave it.
+          // Retire before handing the lease to the shared cleanup path, which
+          // keeps the journal through both restoration and profile removal.
           _markCancelled(handoff);
-          try {
-            await _restoreRejectedAuthentication(
-              handoff,
-              exchange.auth,
-              previous,
-            );
-            exchange.rollbackApplied = true;
-          } finally {
-            exchange.completionOwner = null;
-            await cancel(handoff);
-          }
+          exchange.completionOwner = null;
+          await cancel(handoff);
         } else {
           exchange.completionOwner = null;
           if (processed) {
@@ -523,24 +529,39 @@ class OidcPwaHandoffService {
         users.setCurrentUser(previous.user);
       }
     }
-    final restorations = <Future<void>>[];
     final preferences = _authenticationPreferences;
     final last = previous.lastAccount;
-    if (preferences != null && last != null) {
+    if (preferences != null &&
+        last != null &&
+        store.accountSelectionRevision == previous.selectionRevision) {
       final lastServer = preferences.savedLastServerId;
       final lastUser = preferences.savedLastUserId;
-      // Only the rejected import may roll its selector back. A newer token or
-      // another selected account belongs to the competing sign-in instead.
-      if (store.getUser(lastServer, lastUser)?.accessToken == token &&
-          normalizeServerBaseUrl(store.getServer(lastServer)?.address ?? '') ==
-              handoff.serverBaseUrl) {
+      final target = auth['User'];
+      final targetId =
+          (target is Map ? target['Id'] : null)?.toString() ??
+          auth['UserId']?.toString();
+      final targetServers = store.getServers().where(
+        (server) =>
+            normalizeServerBaseUrl(server.address) == handoff.serverBaseUrl &&
+            store.getUser(server.id, targetId ?? '')?.accessToken == token,
+      );
+      // Each field may still be its original value or the handoff's value.
+      // Check ownership on the actual target profile, not the mixed pair left
+      // between writes; a newer target token or unrelated selection wins.
+      if (targetServers.isNotEmpty &&
+          (lastServer == last.serverId ||
+              targetServers.any((server) => server.id == lastServer)) &&
+          (lastUser == last.userId || lastUser == targetId)) {
         // Start both writes without yielding between the selector's fields.
-        restorations.addAll([
+        await Future.wait([
           preferences.setLastServerId(last.serverId),
           preferences.setLastUserId(last.userId),
         ]);
       }
     }
+    // Keep the rejected target token until selector restoration has finished.
+    // A restart after a partial selector write can still prove its ownership.
+    final restorations = <Future<void>>[];
     for (final before in previous.profiles) {
       if (before.accessToken != token &&
           store.getUser(before.serverId, before.id)?.accessToken == token &&
@@ -559,23 +580,7 @@ class OidcPwaHandoffService {
   Future<void> discardAuthentication(
     OidcPwaHandoff handoff,
     Map<String, dynamic> auth,
-  ) async {
-    if (isCompleting(handoff)) return;
-    acknowledge(handoff);
-    if (_authenticationInUse(handoff, auth)) return;
-    final token = auth['AccessToken'];
-    if (token is! String || token.isEmpty) return;
-    await _forgetSavedAuthentication(handoff, token);
-    try {
-      await _dio.post<Object?>(
-        '${handoff.serverBaseUrl}/Sessions/Logout',
-        options: _options
-          ..headers = {'Authorization': 'MediaBrowser Token="$token"'},
-      );
-    } catch (_) {
-      /* Best effort; matching local credentials were already removed. */
-    }
-  }
+  ) => _cleanupHandoff(handoff, authentication: auth, cancelRequest: false);
 
   Future<void> _forgetSavedAuthentication(
     OidcPwaHandoff handoff,
@@ -598,7 +603,12 @@ class OidcPwaHandoffService {
       for (final user in store.getUsers(serverId)) {
         if (user.accessToken == token) {
           removals.add(
-            store.removeUserIfTokenMatches(serverId, user.id, token),
+            store.removeUserIfTokenMatches(
+              serverId,
+              user.id,
+              token,
+              preserveCommitted: true,
+            ),
           );
         }
       }
@@ -609,13 +619,21 @@ class OidcPwaHandoffService {
       final current = users.currentUser;
       if (current is PrivateUser &&
           serverIds.contains(current.serverId) &&
-          current.accessToken == token) {
+          current.accessToken == token &&
+          !_authenticationInUse(handoff, {'AccessToken': token})) {
         users.setCurrentUser(null);
       }
     }
   }
 
-  Future<void> cancel(OidcPwaHandoff handoff) async {
+  Future<void> cancel(OidcPwaHandoff handoff) =>
+      _cleanupHandoff(handoff, cancelRequest: true);
+
+  Future<void> _cleanupHandoff(
+    OidcPwaHandoff handoff, {
+    Map<String, dynamic>? authentication,
+    required bool cancelRequest,
+  }) async {
     if (isCompleting(handoff)) return;
     if (_exchanges._adopted.contains(_key(handoff))) {
       acknowledge(handoff);
@@ -623,30 +641,49 @@ class OidcPwaHandoffService {
     }
     // Cancellation and expiry can be the first operation after a restart.
     final exchange = _exchangeFor(handoff);
-    final auth = exchange.auth;
-    // A deferred import still owns its original snapshot. Restore it on
-    // cancellation/expiry too, without letting another callback interleave.
-    _markCancelled(handoff);
-    if (auth != null &&
-        exchange.previous != null &&
-        !exchange.rollbackApplied) {
-      final owner = Object();
-      exchange.completionOwner = owner;
-      try {
+    final auth = exchange.auth = authentication ?? exchange.auth;
+    _markCancelled(handoff, auth: auth);
+    final owner = Object();
+    exchange.completionOwner = owner;
+    var localCleanupFinished = false;
+    var adopted = false;
+    final token = auth?['AccessToken'];
+    try {
+      if (auth != null &&
+          exchange.previous != null &&
+          !exchange.rollbackApplied) {
         await _restoreRejectedAuthentication(handoff, auth, exchange.previous!);
         exchange.rollbackApplied = true;
-      } finally {
-        if (identical(exchange.completionOwner, owner)) {
-          exchange.completionOwner = null;
-        }
       }
+      adopted = auth != null && _authenticationInUse(handoff, auth);
+      if (!adopted && token is String && token.isNotEmpty) {
+        await _forgetSavedAuthentication(handoff, token);
+        adopted = _authenticationInUse(handoff, auth!);
+      }
+      localCleanupFinished = true;
+    } finally {
+      if (identical(exchange.completionOwner, owner)) {
+        exchange.completionOwner = null;
+      }
+      // A failed/interrupted local write leaves its cancelled journal intact.
+      if (localCleanupFinished) acknowledge(handoff);
     }
-    acknowledge(handoff);
     // A saved profile can adopt credentials staged by an interrupted handoff.
     // Clearing the old request must not log out that selected session, either
     // directly or through the server's handoff cancellation endpoint.
-    if (auth != null && _authenticationInUse(handoff, auth)) return;
-    if (auth != null) await discardAuthentication(handoff, auth);
+    if (adopted) return;
+    if (token is String && token.isNotEmpty) {
+      try {
+        await _dio.post<Object?>(
+          '${handoff.serverBaseUrl}/Sessions/Logout',
+          options: _options
+            ..headers = {'Authorization': 'MediaBrowser Token="$token"'},
+        );
+      } catch (_) {
+        /* Best effort; matching local credentials were already removed. */
+      }
+    }
+    if (!cancelRequest) return;
     try {
       await _dio.post<Object?>(
         '${handoff.serverBaseUrl}/sso/OIDC/Pwa/Poll/${handoff.id}',

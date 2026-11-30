@@ -60,6 +60,9 @@ class _ControlledStore extends AuthenticationStore {
   Completer<void>? releaseWrite;
   Completer<void>? releaseRestore;
   final restoreStarted = Completer<void>();
+  Completer<void>? releaseRemoval;
+  final removalStarted = Completer<void>();
+  bool failRemoval = false;
   final writeBlocked = Completer<void>();
   @override
   Future<void> putUser(PrivateUser user) async {
@@ -86,6 +89,35 @@ class _ControlledStore extends AuthenticationStore {
       if (!writeBlocked.isCompleted) writeBlocked.complete();
       await release.future;
     }
+  }
+
+  @override
+  Future<void> removeUserIfTokenMatches(
+    String serverId,
+    String userId,
+    String token, {
+    bool preserveCommitted = false,
+  }) async {
+    if (!removalStarted.isCompleted) removalStarted.complete();
+    if (releaseRemoval case final release?) await release.future;
+    if (failRemoval) throw StateError('Profile removal failed');
+    await super.removeUserIfTokenMatches(
+      serverId,
+      userId,
+      token,
+      preserveCommitted: preserveCommitted,
+    );
+  }
+}
+
+class _InterruptedPreferences extends AuthenticationPreferences {
+  _InterruptedPreferences(super.store);
+  bool interruptUserWrite = false;
+
+  @override
+  Future<void> setLastUserId(String id) async {
+    if (interruptUserWrite) throw StateError('User selector write interrupted');
+    await super.setLastUserId(id);
   }
 }
 
@@ -567,7 +599,7 @@ void main() {
         }
       }
       replacement.supersedePending();
-      if (processing == null) {
+      if (stage == 'in flight') {
         expect(stored, isNull);
       } else {
         expect((jsonDecode(stored!) as Map)['cancelled'], true);
@@ -633,8 +665,9 @@ void main() {
         writePending: (value) => stored = value,
       );
       service.supersedePending();
-      expect(stored, isNull);
+      expect((jsonDecode(stored!) as Map)['cancelled'], true);
       await loggedOut.future.timeout(const Duration(seconds: 1));
+      expect(stored, isNull);
       final logout = adapter.requests.singleWhere(
         (r) => r.path.endsWith('/Sessions/Logout'),
       );
@@ -1017,15 +1050,17 @@ void main() {
           writePending: (value) => pending = value,
         );
         expect(service.pendingHandoff(), isNull);
-        expect(pending, isNull);
         if (state == 'adopted') {
+          expect(pending, isNull);
           expect(adapter.requests, isEmpty);
           expect(
             saved.getUser(server.id, 'alice')!.accessToken,
             'revoked-token',
           );
         } else {
+          expect((jsonDecode(pending!) as Map)['cancelled'], true);
           await loggedOut.future.timeout(const Duration(seconds: 1));
+          expect(pending, isNull);
           expect(
             saved.getUser(server.id, 'alice')?.accessToken,
             state == 'newer' ? 'newer-token' : null,
@@ -1701,6 +1736,242 @@ void main() {
         },
       );
     }
+
+    for (final phase in ['import', 'rollback']) {
+      test('cold cleanup repairs a partial $phase account selector', () async {
+        final before = user('alice', 'original-token');
+        await saved.putUser(before);
+        final preferenceStore = PreferenceStore();
+        await preferenceStore.init();
+        final interrupted = _InterruptedPreferences(preferenceStore);
+        await interrupted.setLastServerId('other-server');
+        await interrupted.setLastUserId('bob');
+        await GetIt.instance.unregister<AuthenticationPreferences>();
+        GetIt.instance.registerSingleton<AuthenticationPreferences>(
+          interrupted,
+        );
+        String? pending;
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : revoked,
+        );
+        OidcPwaHandoffService service() => OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        final original = service();
+        original.remember(attempt);
+        await original.poll(attempt);
+        await original.processCompletion(attempt, () async {
+          await saved.putUser(user('alice', 'revoked-token'));
+          await interrupted.setLastServerId(server.id);
+          if (phase == 'rollback') await interrupted.setLastUserId('alice');
+          return false;
+        });
+        if (phase == 'rollback') {
+          interrupted.interruptUserWrite = true;
+          await expectLater(original.cancel(attempt), throwsStateError);
+          expect(interrupted.savedLastServerId, 'other-server');
+          expect(interrupted.savedLastUserId, 'alice');
+        } else {
+          expect(interrupted.savedLastServerId, server.id);
+          expect(interrupted.savedLastUserId, 'bob');
+        }
+        final coldStore = AuthenticationStore();
+        await coldStore.init();
+        final coldPreferences = PreferenceStore();
+        await coldPreferences.init();
+        await GetIt.instance.unregister<AuthenticationStore>();
+        await GetIt.instance.unregister<AuthenticationPreferences>();
+        GetIt.instance
+          ..registerSingleton<AuthenticationStore>(coldStore)
+          ..registerSingleton<AuthenticationPreferences>(
+            AuthenticationPreferences(coldPreferences),
+          );
+        users.setCurrentUser(null);
+        await service().cancel(attempt);
+        final selectors = GetIt.instance<AuthenticationPreferences>();
+        expect(selectors.savedLastServerId, 'other-server');
+        expect(selectors.savedLastUserId, 'bob');
+        expect(
+          coldStore.getUser(server.id, 'alice')!.toJson(),
+          before.toJson(),
+        );
+        expect(pending, isNull);
+      });
+    }
+
+    for (final cold in [false, true]) {
+      test(
+        'a newer committed selection wins over a matching partial selector (cold: $cold)',
+        () async {
+          final before = user('alice', 'original-token');
+          await saved.putUser(before);
+          await preferences.setLastServerId('other-server');
+          await preferences.setLastUserId('bob');
+          String? pending;
+          final adapter = _Adapter(
+            (options) => options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked,
+          );
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(attempt);
+          await original.poll(attempt);
+          await original.processCompletion(attempt, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            await preferences.setLastServerId(server.id);
+            return false;
+          });
+          // Selecting the saved Bob profile commits the same pair that the
+          // interrupted import left behind, without issuing a different token.
+          expect(
+            await saved.markSessionCommitted(server.id, 'bob', 'other-token'),
+            true,
+          );
+          if (cold) {
+            final reopened = AuthenticationStore();
+            await reopened.init();
+            await GetIt.instance.unregister<AuthenticationStore>();
+            GetIt.instance.registerSingleton<AuthenticationStore>(reopened);
+            users.setCurrentUser(null);
+          }
+          await service().cancel(attempt);
+          expect(preferences.savedLastServerId, server.id);
+          expect(preferences.savedLastUserId, 'bob');
+          final persisted = AuthenticationStore();
+          await persisted.init();
+          expect(
+            persisted.getUser(server.id, 'alice')!.toJson(),
+            before.toJson(),
+          );
+          expect(
+            persisted.getUser(server.id, 'bob')!.accessToken,
+            'other-token',
+          );
+          expect(pending, isNull);
+        },
+      );
+    }
+
+    for (final action in ['cancel', 'discard']) {
+      for (final failure in [false, true]) {
+        test(
+          '$action retains its journal through ${failure ? 'failed' : 'interrupted'} profile removal',
+          () async {
+            await saved.removeUser(server.id, 'alice');
+            String? pending;
+            final adapter = _Adapter(
+              (options) => options.path.contains('/Poll/')
+                  ? {'Status': 'complete'}
+                  : revoked,
+            );
+            OidcPwaHandoffService service() => OidcPwaHandoffService(
+              dio: Dio()..httpClientAdapter = adapter,
+              exchangeStore: OidcPwaHandoffExchangeStore(),
+              readPending: () => pending,
+              writePending: (value) => pending = value,
+            );
+            final original = service();
+            original.remember(attempt);
+            final auth = (await original.poll(attempt))!;
+            await original.processCompletion(attempt, () async {
+              await saved.putUser(user('alice', 'revoked-token'));
+              return false;
+            });
+            final release = saved.releaseRemoval = Completer<void>();
+            saved.failRemoval = failure;
+            addTearDown(() {
+              if (!release.isCompleted) release.complete();
+            });
+            final cleanup = action == 'cancel'
+                ? original.cancel(attempt)
+                : original.discardAuthentication(attempt, auth);
+            final result = failure
+                ? expectLater(cleanup, throwsStateError)
+                : cleanup;
+            addTearDown(() async {
+              if (!release.isCompleted) release.complete();
+              await result;
+            });
+            await saved.removalStarted.future.timeout(
+              const Duration(seconds: 1),
+            );
+            expect(pending, isNotNull);
+            expect((jsonDecode(pending!) as Map)['cancelled'], true);
+            expect(original.isCompleting(attempt), true);
+            expect(
+              saved.getUser(server.id, 'alice')!.accessToken,
+              'revoked-token',
+            );
+            if (failure) {
+              release.complete();
+              await result;
+              expect(pending, isNotNull);
+            }
+            final coldStore = AuthenticationStore();
+            await coldStore.init();
+            await GetIt.instance.unregister<AuthenticationStore>();
+            GetIt.instance.registerSingleton<AuthenticationStore>(coldStore);
+            users.setCurrentUser(null);
+            final replacement = service();
+            expect(await replacement.resumePendingHandoff(), isNull);
+            expect(coldStore.getUser(server.id, 'alice'), isNull);
+            expect(
+              coldStore.getUser(server.id, 'bob')!.accessToken,
+              'other-token',
+            );
+            expect(pending, isNull);
+            expect(await replacement.poll(attempt), isNull);
+            if (!failure) {
+              release.complete();
+              await result;
+            }
+          },
+        );
+      }
+    }
+
+    test(
+      'profile adoption while removal is waiting preserves the token',
+      () async {
+        String? pending = jsonEncode({...attempt.toJson(), 'auth': revoked});
+        final adapter = _Adapter((_) => {});
+        final service = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        final release = saved.releaseRemoval = Completer<void>();
+        final cleanup = service.cancel(attempt);
+        addTearDown(() async {
+          if (!release.isCompleted) release.complete();
+          await cleanup;
+        });
+        await saved.removalStarted.future;
+        expect(
+          await saved.markSessionCommitted(server.id, 'alice', 'revoked-token'),
+          true,
+        );
+        release.complete();
+        await cleanup;
+        expect(saved.getUser(server.id, 'alice')!.accessToken, 'revoked-token');
+        expect(saved.getUser(server.id, 'alice')!.sessionCommitted, true);
+        expect(users.currentUser?.id, 'alice');
+        expect(adapter.requests, isEmpty);
+        expect(pending, isNull);
+      },
+    );
 
     test('credentials adopted by the active profile remain saved', () async {
       _registerActive(_ActiveClient(server.address, 'revoked-token'));
