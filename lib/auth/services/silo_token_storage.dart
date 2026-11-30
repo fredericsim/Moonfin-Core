@@ -5,6 +5,8 @@ import '../../data/offline/connectivity_aware_media_server_client.dart';
 import '../models/user.dart';
 import '../store/authentication_store.dart';
 
+typedef _LiveSiloChange = ({Object loginIdentity, SiloTokens? tokens});
+
 /// The Silo client behind [client], or null for a Jellyfin or Emby client.
 ///
 /// The client factory wraps every client in the offline-aware
@@ -42,9 +44,38 @@ class SiloTokenStorage {
   static String _proofKey(String serverId, String accountId, String id) =>
       '$serverId\u0000$accountId\u0000$id';
 
-  /// The stored pair for [accountId] on [serverId], or null.
-  SiloTokens? read(String serverId, String accountId) =>
-      SiloTokens.fromJson(_store.getSiloTokens(serverId, accountId));
+  // Unsaved rotations belong to the login, rather than whichever account a
+  // cached client currently holds. Every storage facade for this store shares
+  // them, so switching accounts or recreating a client cannot restore a revoked
+  // pair. A null pair blocks token fallback from stale, refused profile records.
+  static final _liveChanges = Expando<Map<(String, String), _LiveSiloChange>>(
+    'live Silo changes',
+  );
+
+  Map<(String, String), _LiveSiloChange> get _accountChanges =>
+      _liveChanges[_store] ??= {};
+
+  _LiveSiloChange? _liveChange(String serverId, String accountId) {
+    final key = (serverId, accountId);
+    final change = _accountChanges[key];
+    if (change != null &&
+        !identical(
+          change.loginIdentity,
+          _store.siloLoginIdentity(serverId, accountId),
+        )) {
+      _accountChanges.remove(key);
+      return null;
+    }
+    return change;
+  }
+
+  /// The latest live pair for this login, falling back to its committed pair.
+  SiloTokens? read(String serverId, String accountId) {
+    final change = _liveChange(serverId, accountId);
+    return change != null
+        ? change.tokens
+        : SiloTokens.fromJson(_store.getSiloTokens(serverId, accountId));
+  }
 
   /// Stores [tokens] for [accountId] on [serverId]. At sign-in
   /// ([newLogin]) the profiles' PIN proofs of the earlier login go, and a
@@ -177,16 +208,27 @@ class SiloTokenStorage {
     void Function()? onEnded,
   }) {
     final accountKey = '$serverId\u0000$accountId';
-    if (_bindings[client.session] != accountKey) {
-      _liveChanges[client.session] = null;
-    }
+    final key = (serverId, accountId);
+    final loginIdentity = _store.siloLoginIdentity(serverId, accountId);
+    bool isCurrentLogin() =>
+        identical(loginIdentity, _store.siloLoginIdentity(serverId, accountId));
     Future<void> persistChange(SiloTokens? tokens, Future<void> saving) async {
-      final change = (accountKey: accountKey, tokens: tokens);
-      _liveChanges[client.session] = change;
+      final change = (loginIdentity: loginIdentity, tokens: tokens);
+      _accountChanges[key] = change;
       try {
         await saving;
-        if (tokens != null && _liveChanges[client.session] == change) {
-          _liveChanges[client.session] = null;
+        if (_accountChanges[key] == change) {
+          if (tokens == null &&
+              _store.getSiloTokens(serverId, accountId) == null) {
+            // Removal advances the login identity too. Keep the refusal for
+            // stale profile records, without masking a subsequent new login.
+            _accountChanges[key] = (
+              loginIdentity: _store.siloLoginIdentity(serverId, accountId),
+              tokens: null,
+            );
+          } else {
+            _accountChanges.remove(key);
+          }
         }
       } catch (_) {
         // A rotated pair is already authoritative in this live session even
@@ -195,34 +237,35 @@ class SiloTokenStorage {
     }
 
     client.session.onTokensChanged = (tokens) {
+      if (!isCurrentLogin()) return;
       persistChange(tokens, save(serverId, accountId, tokens)).ignore();
     };
     client.session.onSessionEnded = (_) {
+      if (!isCurrentLogin()) return;
       persistChange(
         null,
         _store.removeSiloAccount(serverId, accountId),
       ).ignore();
       onEnded?.call();
     };
-    _bindings[client.session] = accountKey;
+    _bindings[client.session] = (
+      accountKey: accountKey,
+      loginIdentity: loginIdentity,
+    );
   }
 
   /// Which (server, account) each session is bound to, so a repeated
   /// [restore] can keep an existing binding and its [bind] `onEnded`.
-  static final _bindings = Expando<String>('silo binding');
+  static final _bindings = Expando<({String accountKey, Object loginIdentity})>(
+    'silo binding',
+  );
 
-  // The store exposes only committed records. While saving a rotated pair,
-  // keep the live client from restoring the older, now revoked refresh token.
-  // A null pair records a refusal, preventing stale user-token fallback.
-  static final _liveChanges =
-      Expando<({String accountKey, SiloTokens? tokens})>('live Silo changes');
-
-  /// Stops saving refreshes from [client] (sign-out).
+  /// Stops saving refreshes from [client]. Removing the login from the store
+  /// also invalidates its unsaved pair.
   void unbind(SiloMediaServerClient client) {
     client.session.onTokensChanged = null;
     client.session.onSessionEnded = null;
     _bindings[client.session] = null;
-    _liveChanges[client.session] = null;
   }
 
   /// Puts a stored Silo [user]'s login on [client]: the account's token pair
@@ -238,8 +281,8 @@ class SiloTokenStorage {
   ///
   /// A client already holding this account's current pair is left alone, so
   /// calling this again (multi-server rows reuse the active client) doesn't
-  /// count as a new login. Bound sessions save each refresh before anything
-  /// else runs, so the stored pair is the current one. With no stored pair,
+  /// count as a new login. An unsaved rotation is kept per account until it
+  /// commits, even after switching away and back. With no live or stored pair,
   /// it falls back to the stored access token.
   ///
   /// An expired access token is fine: the session interceptor refreshes it
@@ -257,29 +300,30 @@ class SiloTokenStorage {
     final accountId = user.siloAccountId;
     if (silo == null || accountId == null) return false;
 
+    final change = _liveChange(user.serverId, accountId);
     final stored = read(user.serverId, accountId);
     final current = silo.session.tokens;
     final accountKey = '${user.serverId}\u0000$accountId';
-    final change = _liveChanges[silo.session];
-    final keepLiveChange =
-        change != null &&
-        change.accountKey == accountKey &&
-        identical(current, change.tokens);
-    if (!keepLiveChange) {
-      if (stored != null) {
-        if (current?.refreshToken != stored.refreshToken) {
-          silo.session.setTokens(stored);
-        }
-      } else if (current == null && user.accessToken.isNotEmpty) {
-        silo.accessToken = user.accessToken;
+    if (change != null && stored == null) {
+      if (current != null) silo.session.setTokens(null);
+    } else if (stored != null) {
+      if (current?.refreshToken != stored.refreshToken) {
+        silo.session.setTokens(stored);
       }
+    } else if (current == null && user.accessToken.isNotEmpty) {
+      silo.accessToken = user.accessToken;
     }
     // The stored user is one of the account's profiles, and a locked one
     // sends its PIN proof.
     silo.profileId = user.id;
     silo.profileToken = profileToken(user);
     silo.userId = user.id;
-    final alreadyBound = _bindings[silo.session] == accountKey;
+    final alreadyBound =
+        _bindings[silo.session] ==
+        (
+          accountKey: accountKey,
+          loginIdentity: _store.siloLoginIdentity(user.serverId, accountId),
+        );
     if (onEnded != null || !alreadyBound) {
       bind(
         client: silo,
