@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
+import 'package:server_jellyfin/server_jellyfin.dart';
 import 'package:moonfin/auth/services/oidc_provider_service.dart';
 import 'package:moonfin/auth/services/oidc_pwa_handoff_service.dart';
 import 'package:moonfin/auth/models/server.dart';
@@ -16,6 +17,11 @@ import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/util/server_url.dart';
 import 'package:moonfin/auth/store/authentication_store.dart';
 import 'package:moonfin/auth/store/authentication_preferences.dart';
+import 'package:moonfin/data/offline/connectivity_aware_media_server_client.dart';
+import 'package:moonfin/data/offline/offline_catalog.dart';
+import 'package:moonfin/data/repositories/offline_repository.dart';
+import 'package:moonfin/data/services/pending_rating_store.dart';
+import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Adapter implements HttpClientAdapter {
@@ -49,6 +55,24 @@ class _ActiveClient extends Fake implements MediaServerClient {
   @override
   final String? accessToken;
 }
+
+class _Catalog extends Fake implements OfflineCatalog {}
+
+class _Storage extends Fake implements StoragePathService {}
+
+class _Ratings extends Fake implements PendingRatingStore {}
+
+class _Offline extends Fake implements OfflineRepository {}
+
+ConnectivityAwareMediaServerClient _wrapClient(MediaServerClient client) =>
+    ConnectivityAwareMediaServerClient(
+      client,
+      useOffline: () => false,
+      catalog: _Catalog(),
+      storagePath: _Storage(),
+      pendingRatings: _Ratings(),
+      offlineRepo: _Offline(),
+    );
 
 class _CommittedSession extends Fake implements SessionRepository {
   _CommittedSession(this.committedAuthentication);
@@ -1128,6 +1152,121 @@ void main() {
         contains('revoked-token'),
       );
     });
+
+    for (final wrappedSnapshot in [false, true]) {
+      for (final outcome in ['rejected', 'newer', 'adopted']) {
+        test(
+          'rewrapping preserves $outcome client ownership (wrapped snapshot: $wrappedSnapshot)',
+          () async {
+            final originalProfile = user('alice', 'original-profile-token');
+            await saved.putUser(originalProfile);
+            final previous = saved.getUser(server.id, 'bob')!;
+            users.setCurrentUser(previous);
+            final online =
+                JellyfinMediaServerClient(
+                    baseUrl: server.address,
+                    deviceInfo: const DeviceInfo(
+                      id: 'test-device',
+                      name: 'Test',
+                      appName: 'Moonfin',
+                      appVersion: 'test',
+                    ),
+                  )
+                  ..accessToken = previous.accessToken
+                  ..userId = previous.id;
+            addTearDown(online.dispose);
+            final MediaServerClient captured = wrappedSnapshot
+                ? _wrapClient(online)
+                : online;
+            GetIt.instance.registerSingleton<MediaServerClient>(captured);
+            String? tokenAtRevocation;
+            final adapter = _Adapter((options) {
+              if (options.path.endsWith('/Sessions/Logout')) {
+                tokenAtRevocation =
+                    GetIt.instance<MediaServerClient>().accessToken;
+              }
+              return options.path.contains('/Poll/')
+                  ? {'Status': 'complete'}
+                  : revoked;
+            });
+            String? pending;
+            final service = OidcPwaHandoffService(
+              dio: Dio()..httpClientAdapter = adapter,
+              exchangeStore: OidcPwaHandoffExchangeStore(),
+              readPending: () => pending,
+              writePending: (value) => pending = value,
+            );
+            service.remember(attempt);
+            final auth = (await service.poll(attempt))!;
+            expect(
+              await service.processCompletion(attempt, () async {
+                captured.accessToken = 'revoked-token';
+                captured.userId = 'alice';
+                final imported = user('alice', 'revoked-token');
+                await saved.putUser(imported);
+                users.setCurrentUser(imported);
+                // Session switching replaces the registered wrapper but continues
+                // to use the factory's same cached online client.
+                await GetIt.instance.unregister<MediaServerClient>();
+                GetIt.instance.registerSingleton<MediaServerClient>(
+                  _wrapClient(online),
+                );
+                if (outcome == 'newer') {
+                  online.accessToken = 'newer-token';
+                  online.userId = 'bob';
+                  final newer = user('bob', 'newer-token');
+                  await saved.putUser(newer);
+                  users.setCurrentUser(newer);
+                } else if (outcome == 'adopted') {
+                  expect(
+                    await saved.markSessionCommitted(
+                      server.id,
+                      'alice',
+                      'revoked-token',
+                    ),
+                    true,
+                  );
+                }
+                service.rejectCompletion(auth);
+                return true;
+              }),
+              true,
+            );
+            final active = GetIt.instance<MediaServerClient>();
+            expect(active, isNot(same(captured)));
+            expect(onlineClientOf(active), same(online));
+            final expectedToken = switch (outcome) {
+              'rejected' => previous.accessToken,
+              'newer' => 'newer-token',
+              _ => 'revoked-token',
+            };
+            final expectedUser = outcome == 'adopted' ? 'alice' : 'bob';
+            for (final client in [online, captured, active]) {
+              expect(client.accessToken, expectedToken);
+              expect(client.userId, expectedUser);
+            }
+            expect(users.currentUser?.id, expectedUser);
+            expect(
+              saved.getUser(server.id, 'alice')!.accessToken,
+              outcome == 'adopted'
+                  ? 'revoked-token'
+                  : originalProfile.accessToken,
+            );
+            expect(
+              tokenAtRevocation,
+              outcome == 'adopted' ? null : expectedToken,
+            );
+            expect(
+              adapter.requests.where(
+                (r) => r.path.endsWith('/Sessions/Logout'),
+              ),
+              hasLength(outcome == 'adopted' ? 0 : 1),
+            );
+            expect(pending, isNull);
+          },
+        );
+      }
+    }
 
     for (final committedToken in <String?>[null, 'previous-token']) {
       test(

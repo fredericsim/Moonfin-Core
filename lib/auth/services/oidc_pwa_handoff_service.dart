@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../data/offline/connectivity_aware_media_server_client.dart';
 import '../../util/server_url.dart';
 import '../models/user.dart';
 import '../repositories/user_repository.dart';
@@ -122,7 +123,7 @@ class _AuthenticationSnapshot {
     this.lastAccount,
     this.selectionRevision,
   ) : client = GetIt.instance.isRegistered<MediaServerClient>()
-          ? GetIt.instance<MediaServerClient>()
+          ? onlineClientOf(GetIt.instance<MediaServerClient>())
           : null,
       user = GetIt.instance.isRegistered<UserRepository>()
           ? GetIt.instance<UserRepository>().currentUser
@@ -511,7 +512,9 @@ class OidcPwaHandoffService {
     final client = previous.client;
     if (client != null &&
         GetIt.instance.isRegistered<MediaServerClient>() &&
-        identical(client, GetIt.instance<MediaServerClient>()) &&
+        // Session switching can replace the connectivity wrapper while keeping
+        // the same cached online client and its staged credentials.
+        identical(client, onlineClientOf(GetIt.instance<MediaServerClient>())) &&
         normalizeServerBaseUrl(client.baseUrl) == handoff.serverBaseUrl &&
         client.accessToken == token) {
       client.accessToken = previous.token;

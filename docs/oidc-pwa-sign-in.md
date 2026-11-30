@@ -87,6 +87,9 @@ Importing a different token clears that token's ownership marker until its own
 switch completes. Rejected imports restore the previous
 client and current-user state before revoking the rejected token; a prior saved
 token for the same profile is restored when it was overwritten by that import.
+Client restoration compares the underlying online client, so replacing its
+connectivity wrapper during session switching does not leave revoked credentials
+in the active client. Newer tokens and committed handoffs retain their ownership.
 Rollback snapshots the target saved profile independently of the current user,
 so an inactive profile's prior token and metadata are preserved too. Rejected
 requests are retired before rollback yields and stay locked through rollback,
@@ -143,7 +146,7 @@ they do not prove real Google account-session reuse or physical-device behavior.
 Observed local results:
 
 - The auth/login/web regression suite passed: **287 passed, one skipped**.
-- The latest focused sign-in, session, and storage suite passed: **223 passed**, covering
+- The latest focused sign-in, session, and storage suite passed: **229 passed**, covering
   partial selector recovery, interrupted/failed profile removal, concurrent
   profile adoption, cold-restart rollback and account selection, interrupted cleanup,
   queued persistence, browser-session binding, interrupted-import rollback and expiry during another screen's lease,
