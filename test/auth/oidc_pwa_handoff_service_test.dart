@@ -1941,6 +1941,167 @@ void main() {
       }
     }
 
+    test('profile adoption while rollback is waiting preserves the committed profile', () async {
+      await saved.putUser(user('alice', 'original-token'));
+      String? pending;
+      final adapter = _Adapter(
+        (options) =>
+            options.path.contains('/Poll/') ? {'Status': 'complete'} : revoked,
+      );
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => pending,
+        writePending: (value) => pending = value,
+      );
+      service.remember(attempt);
+      await service.poll(attempt);
+      await service.processCompletion(attempt, () async {
+        await saved.putUser(user('alice', 'revoked-token'));
+        return false;
+      });
+      final release = saved.releaseRestore = Completer<void>();
+      final cleanup = service.cancel(attempt);
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await cleanup;
+      });
+      await saved.restoreStarted.future;
+      expect(
+        await saved.markSessionCommitted(server.id, 'alice', 'revoked-token'),
+        true,
+      );
+      release.complete();
+      await cleanup;
+      final reopened = AuthenticationStore();
+      await reopened.init();
+      expect(
+        reopened.getUser(server.id, 'alice')!.accessToken,
+        'revoked-token',
+      );
+      expect(reopened.getUser(server.id, 'alice')!.sessionCommitted, true);
+      expect(
+        adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+        isEmpty,
+      );
+      expect(pending, isNull);
+    });
+
+    for (final failed in [false, true]) {
+      test(
+        'a new handoff waits for ${failed ? 'failed' : 'unfinished'} cleanup without replacing its journal',
+        () async {
+          final before = user('alice', 'original-token');
+          if (failed) {
+            await saved.removeUser(server.id, 'alice');
+          } else {
+            await saved.putUser(before);
+          }
+          String? pending;
+          final adapter = _Adapter(
+            (options) => options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked,
+          );
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(attempt);
+          await original.poll(attempt);
+          await original.processCompletion(attempt, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            return false;
+          });
+          final release = saved.releaseRestore = failed
+              ? null
+              : Completer<void>();
+          saved.failRemoval = failed;
+          final cleanup = original.cancel(attempt);
+          if (failed) {
+            await expectLater(cleanup, throwsStateError);
+          } else {
+            addTearDown(() async {
+              if (!release!.isCompleted) release.complete();
+              await cleanup;
+            });
+            await saved.restoreStarted.future;
+          }
+          final newer = OidcPwaHandoff(
+            serverBaseUrl: attempt.serverBaseUrl,
+            providerId: attempt.providerId,
+            id: 'n' * 43,
+            secret: secret,
+            browserUri: attempt.browserUri,
+            expiresAt: attempt.expiresAt,
+          );
+          expect(() => original.remember(newer), throwsStateError);
+          expect((jsonDecode(pending!) as Map)['id'], attempt.id);
+          expect((jsonDecode(pending!) as Map)['cancelled'], true);
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          await GetIt.instance.unregister<AuthenticationStore>();
+          GetIt.instance.registerSingleton<AuthenticationStore>(coldStore);
+          users.setCurrentUser(null);
+          final restarted = service();
+          expect(await restarted.resumePendingHandoff(), isNull);
+          expect(
+            coldStore.getUser(server.id, 'alice')?.accessToken,
+            failed ? null : 'original-token',
+          );
+          restarted.remember(newer);
+          expect(restarted.pendingHandoff()?.id, newer.id);
+          if (!failed) {
+            release!.complete();
+            await cleanup;
+          }
+          expect((jsonDecode(pending!) as Map)['id'], newer.id);
+        },
+      );
+    }
+
+    test(
+      'remembering the same attempt retains its rollback snapshot',
+      () async {
+        await saved.putUser(user('alice', 'original-token'));
+        String? pending;
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : revoked,
+        );
+        final original = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        original.remember(attempt);
+        await original.poll(attempt);
+        await original.processCompletion(attempt, () async {
+          await saved.putUser(user('alice', 'revoked-token'));
+          return false;
+        });
+        final snapshot = pending;
+        original.remember(attempt);
+        expect(pending, snapshot);
+        final restarted = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        await restarted.cancel(attempt);
+        expect(
+          saved.getUser(server.id, 'alice')!.accessToken,
+          'original-token',
+        );
+      },
+    );
+
     test(
       'profile adoption while removal is waiting preserves the token',
       () async {

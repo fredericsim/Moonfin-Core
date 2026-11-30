@@ -76,6 +76,7 @@ class _HandoffExchange {
   bool approved = false;
   bool rejected = false;
   Object? completionOwner;
+  Future<void>? cleanup;
   _AuthenticationSnapshot? previous;
   bool rollbackApplied = false;
 }
@@ -255,6 +256,15 @@ class OidcPwaHandoffService {
     }
   }
 
+  OidcPwaHandoff _handoffFromJson(Map<String, dynamic> data) => OidcPwaHandoff(
+    serverBaseUrl: data['server'] as String,
+    providerId: data['provider'] as String,
+    id: data['id'] as String,
+    secret: data['secret'] as String,
+    browserUri: Uri.parse(data['browserUri'] as String),
+    expiresAt: DateTime.parse(data['expiresAt'] as String),
+  );
+
   void _pruneExchanges() {
     for (final item in _exchanges._entries.entries.toList()) {
       if (!item.value.handoff.expired || item.value.completionOwner != null) {
@@ -346,13 +356,7 @@ class OidcPwaHandoffService {
     _exchanges._retired.add(_key(handoff));
     final stored = _pendingJson();
     if (stored != null && _matches(stored, handoff)) {
-      _writePending(
-        jsonEncode({
-          ...stored,
-          'auth': ?auth,
-          'cancelled': true,
-        }),
-      );
+      _writePending(jsonEncode({...stored, 'auth': ?auth, 'cancelled': true}));
     }
   }
 
@@ -634,6 +638,11 @@ class OidcPwaHandoffService {
     Map<String, dynamic>? authentication,
     required bool cancelRequest,
   }) async {
+    final running = _exchanges._entries[_key(handoff)]?.cleanup;
+    if (running != null) {
+      await running;
+      return;
+    }
     if (isCompleting(handoff)) return;
     if (_exchanges._adopted.contains(_key(handoff))) {
       acknowledge(handoff);
@@ -641,6 +650,26 @@ class OidcPwaHandoffService {
     }
     // Cancellation and expiry can be the first operation after a restart.
     final exchange = _exchangeFor(handoff);
+    final cleanup = _performCleanup(
+      handoff,
+      exchange,
+      authentication: authentication,
+      cancelRequest: cancelRequest,
+    );
+    exchange.cleanup = cleanup;
+    try {
+      await cleanup;
+    } finally {
+      if (identical(exchange.cleanup, cleanup)) exchange.cleanup = null;
+    }
+  }
+
+  Future<void> _performCleanup(
+    OidcPwaHandoff handoff,
+    _HandoffExchange exchange, {
+    Map<String, dynamic>? authentication,
+    required bool cancelRequest,
+  }) async {
     final auth = exchange.auth = authentication ?? exchange.auth;
     _markCancelled(handoff, auth: auth);
     final owner = Object();
@@ -705,8 +734,21 @@ class OidcPwaHandoffService {
     if (stored != null && _matches(stored, handoff)) _writePending(null);
   }
 
-  void remember(OidcPwaHandoff? handoff) =>
-      _writePending(handoff == null ? null : jsonEncode(handoff.toJson()));
+  void remember(OidcPwaHandoff? handoff) {
+    final stored = _pendingJson();
+    if (handoff != null && stored != null) {
+      // Reattaching the same attempt must retain its credentials and snapshot.
+      if (_matches(stored, handoff)) return;
+      final previous = _handoffFromJson(stored);
+      _markCancelled(previous);
+      _cancelInBackground(previous);
+      final remaining = _pendingJson();
+      if (remaining != null && _matches(remaining, previous)) {
+        throw StateError('Previous sign-in cleanup has not finished');
+      }
+    }
+    _writePending(handoff == null ? null : jsonEncode(handoff.toJson()));
+  }
 
   /// A successful alternative sign-in wins over an older browser attempt.
   /// Retire it synchronously, including polls still in flight, before routing
@@ -737,19 +779,15 @@ class OidcPwaHandoffService {
   }
 
   OidcPwaHandoff? pendingHandoff() {
+    // A failed cleanup can be retried on the next read. Join the current lease,
+    // without carrying an earlier failed attempt into this recovery batch.
+    _backgroundCleanup = Future<void>.value();
     _pruneExchanges();
     try {
       final raw = _readPending();
       if (raw == null) return null;
       final data = jsonDecode(raw) as Map<String, dynamic>;
-      final handoff = OidcPwaHandoff(
-        serverBaseUrl: data['server'] as String,
-        providerId: data['provider'] as String,
-        id: data['id'] as String,
-        secret: data['secret'] as String,
-        browserUri: Uri.parse(data['browserUri'] as String),
-        expiresAt: DateTime.parse(data['expiresAt'] as String),
-      );
+      final handoff = _handoffFromJson(data);
       if (!_validToken(handoff.id) || !_validToken(handoff.secret)) {
         remember(null);
         return null;

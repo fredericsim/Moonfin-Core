@@ -220,6 +220,41 @@ void main() {
     },
   );
 
+  test(
+    'queued rollback preserves a profile committed with the same token',
+    () async {
+      final imported = _replacement();
+      await store.putUser(imported);
+      final writing = Completer<void>();
+      final persist = Completer<bool>();
+      platform.onWrite = () {
+        writing.complete();
+        return persist.future;
+      };
+      final committing = store.markSessionCommitted(
+        'server',
+        'viewer',
+        'new-token',
+      );
+      await writing.future;
+      final rollback = store.putUserIfTokenMatches(
+        _user('viewer'),
+        'new-token',
+      );
+      platform.onWrite = null;
+      persist.complete(true);
+      expect(await committing, true);
+      await rollback;
+      for (final source in [store, await _openStore()]) {
+        final profile = source.getUser('server', 'viewer')!;
+        expect(profile.accessToken, 'new-token');
+        expect(profile.sessionCommitted, true);
+        expect(profile.jellyfinSessionDeviceId, 'new-device');
+        expect(profile.jellyfinSessionClient, 'Moonfin for Web');
+      }
+    },
+  );
+
   for (final action in ['remove', 'restore', 'commit']) {
     test(
       'queued handoff $action rechecks the token after a newer write',

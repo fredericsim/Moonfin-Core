@@ -104,6 +104,11 @@ cancellation marker
 until restoration and matching saved-profile removal finish. Failed local writes
 keep that journal for recovery after restart, and queued removal preserves tokens
 adopted by a successful profile selection.
+Queued profile restoration also rechecks committed ownership before writing.
+A new handoff waits for the previous request's local cleanup before replacing
+its journal. The sign-in button stays disabled while cleanup runs; a conflict
+detected during a tap offers a retry without opening Safari. Reattaching the
+same attempt preserves its staged credentials and original rollback snapshot.
 Startup waits for cleanup before auto-login reads the saved profile. A
 replacement that reaches expiry while another screen owns completion keeps
 checking until the lease ends, then
@@ -138,7 +143,7 @@ they do not prove real Google account-session reuse or physical-device behavior.
 Observed local results:
 
 - The auth/login/web regression suite passed: **287 passed, one skipped**.
-- The latest focused sign-in, session, and storage suite passed: **216 passed**, covering
+- The latest focused sign-in, session, and storage suite passed: **223 passed**, covering
   partial selector recovery, interrupted/failed profile removal, concurrent
   profile adoption, cold-restart rollback and account selection, interrupted cleanup,
   queued persistence, browser-session binding, interrupted-import rollback and expiry during another screen's lease,

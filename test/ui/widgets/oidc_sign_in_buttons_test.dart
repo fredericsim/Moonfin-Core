@@ -41,6 +41,8 @@ class _Handoff extends OidcPwaHandoffService {
   int polls = 0;
   int cancels = 0;
   bool ready = false;
+  bool rememberBlocked = false;
+  Completer<void>? pendingCleanup;
   int discarded = 0;
   Completer<Map<String, dynamic>?>? delayed;
   OidcPwaHandoff? saved;
@@ -92,7 +94,14 @@ class _Handoff extends OidcPwaHandoffService {
 
   @override
   void remember(OidcPwaHandoff? handoff) {
+    if (rememberBlocked) throw StateError('Cleanup has not finished');
     saved = handoff;
+  }
+
+  @override
+  Future<OidcPwaHandoff?> resumePendingHandoff() async {
+    await pendingCleanup?.future;
+    return super.resumePendingHandoff();
   }
 
   @override
@@ -117,6 +126,78 @@ class _ExpiringAttempt extends OidcPwaHandoff {
 }
 
 void main() {
+  testWidgets('waiting for previous cleanup keeps a new handoff disabled', (
+    tester,
+  ) async {
+    final service = _Handoff()..pendingCleanup = Completer<void>();
+    var launches = 0;
+    await tester.pumpWidget(
+      _app(
+        OidcSignInButtons(
+          server: _server(),
+          webEnabled: true,
+          handoffEnabled: true,
+          pageOrigin: 'https://jellyfin.example.com',
+          handoffService: service,
+          loadProviders: (_) async => [_google(handoff: true)],
+          openBrowser: (_) {
+            launches++;
+            return true;
+          },
+          onAuthenticated: (_) async => true,
+        ),
+      ),
+    );
+    await tester.pump();
+    final button = find.byKey(const ValueKey('oidc-google'));
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(service.prepares, 0);
+    service.pendingCleanup!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+    await tester.tap(button);
+    expect(launches, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'a cleanup conflict during the tap offers a retry without opening Safari',
+    (tester) async {
+      final service = _Handoff()..rememberBlocked = true;
+      var launches = 0;
+      await tester.pumpWidget(
+        _app(
+          OidcSignInButtons(
+            server: _server(),
+            webEnabled: true,
+            handoffEnabled: true,
+            pageOrigin: 'https://jellyfin.example.com',
+            handoffService: service,
+            loadProviders: (_) async => [_google(handoff: true)],
+            openBrowser: (_) {
+              launches++;
+              return true;
+            },
+            onAuthenticated: (_) async => true,
+          ),
+        ),
+      );
+      await tester.pump();
+      final button = find.byKey(const ValueKey('oidc-google'));
+      await tester.tap(button);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(launches, 0);
+      expect(find.text('Retry'), findsOneWidget);
+      service.rememberBlocked = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.tap(button);
+      expect(launches, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'installed PWA opens Safari synchronously, then signs in on resume without a code',
     (tester) async {

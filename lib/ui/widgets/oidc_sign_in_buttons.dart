@@ -255,6 +255,8 @@ class _OidcSignInButtonsState extends State<OidcSignInButtons>
       if (!mounted || generation != _loadGeneration) return;
       setState(() => _providers = providers);
       if (_useHandoff && _active == null) {
+        await _handoff.resumePendingHandoff();
+        if (!mounted || generation != _loadGeneration) return;
         final restored = _handoff.restore(widget.server.address, providers);
         if (restored != null) {
           setState(() {
@@ -314,8 +316,8 @@ class _OidcSignInButtonsState extends State<OidcSignInButtons>
         return;
       }
       _active = attempt;
-      _handoff.remember(attempt);
       try {
+        _handoff.remember(attempt);
         if (!(widget.openBrowser ?? openOidcInSystemBrowser)(
           attempt.browserUri,
         )) {

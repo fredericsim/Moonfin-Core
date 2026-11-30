@@ -176,6 +176,7 @@ class AuthenticationStore {
 
   Future<void> putUser(PrivateUser user) => _putUser(user);
 
+  /// Rollback rechecks both the token and uncommitted ownership in the queue.
   Future<void> putUserIfTokenMatches(PrivateUser user, String expectedToken) =>
       _putUser(user, expectedToken: expectedToken);
 
@@ -189,7 +190,9 @@ class AuthenticationStore {
 
     final previous = users[user.id];
     if (expectedToken != null &&
-        (previous is! Map || previous['accessToken'] != expectedToken)) {
+        (previous is! Map ||
+            previous['accessToken'] != expectedToken ||
+            previous['sessionCommitted'] == true)) {
       return false;
     }
     users[user.id] = {
