@@ -13,6 +13,7 @@ import '../../../auth/models/user.dart';
 import '../../../auth/repositories/server_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
 import '../../../auth/services/jellyfin_credentials_bridge.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../auth/store/authentication_preferences.dart';
 import '../../../auth/store/authentication_store.dart';
 import '../../../data/services/media_server_client_factory.dart';
@@ -314,6 +315,7 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
       }
 
       if (mounted) {
+        OidcPwaHandoffService().supersedePending();
         context.go(Destinations.home);
       }
       return true;

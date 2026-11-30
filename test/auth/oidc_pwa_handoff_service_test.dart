@@ -1,0 +1,1431 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:server_core/server_core.dart';
+import 'package:moonfin/auth/services/oidc_provider_service.dart';
+import 'package:moonfin/auth/services/oidc_pwa_handoff_service.dart';
+import 'package:moonfin/auth/models/server.dart';
+import 'package:moonfin/auth/models/user.dart';
+import 'package:moonfin/auth/repositories/user_repository.dart';
+import 'package:moonfin/auth/repositories/session_repository.dart';
+import 'package:moonfin/util/server_url.dart';
+import 'package:moonfin/auth/store/authentication_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Adapter implements HttpClientAdapter {
+  final requests = <RequestOptions>[];
+  final FutureOr<Map<String, dynamic>> Function(RequestOptions) answer;
+  _Adapter(this.answer);
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    return ResponseBody.fromString(
+      jsonEncode(await answer(options)),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _ActiveClient extends Fake implements MediaServerClient {
+  _ActiveClient(this.baseUrl, this.accessToken);
+  @override
+  final String baseUrl;
+  @override
+  final String? accessToken;
+}
+
+class _CommittedSession extends Fake implements SessionRepository {
+  _CommittedSession(this.committedAuthentication);
+  @override
+  final ({String serverBaseUrl, String accessToken})? committedAuthentication;
+}
+
+class _ControlledStore extends AuthenticationStore {
+  Completer<void>? releaseWrite;
+  final writeBlocked = Completer<void>();
+  @override
+  Future<void> putUser(PrivateUser user) async {
+    await super.putUser(user);
+    await _waitForWrite();
+  }
+
+  @override
+  Future<void> putUserIfTokenMatches(
+    PrivateUser user,
+    String expectedToken,
+  ) async {
+    await super.putUserIfTokenMatches(user, expectedToken);
+    await _waitForWrite();
+  }
+
+  Future<void> _waitForWrite() async {
+    final release = releaseWrite;
+    if (release != null) {
+      if (!writeBlocked.isCompleted) writeBlocked.complete();
+      await release.future;
+    }
+  }
+}
+
+class _ExpiringHandoff extends OidcPwaHandoff {
+  _ExpiringHandoff(OidcPwaHandoff source)
+    : super(
+        serverBaseUrl: source.serverBaseUrl,
+        providerId: source.providerId,
+        id: source.id,
+        secret: source.secret,
+        browserUri: source.browserUri,
+        expiresAt: source.expiresAt,
+      );
+  bool forceExpired = false;
+  @override
+  bool get expired => forceExpired || super.expired;
+}
+
+void _registerActive(_ActiveClient client) {
+  GetIt.instance.registerSingleton<MediaServerClient>(client);
+  GetIt.instance.registerSingleton<SessionRepository>(
+    _CommittedSession((
+      serverBaseUrl: normalizeServerBaseUrl(client.baseUrl),
+      accessToken: client.accessToken!,
+    )),
+  );
+}
+
+void main() {
+  final id = 'i' * 43;
+  final secret = 's' * 43;
+  final launch = 'l' * 43;
+  final session = 't' * 43;
+  final provider = OidcProvider(
+    id: 'google',
+    displayName: 'Google',
+    buttonColor: '',
+    buttonIcon: '',
+    startUri: Uri.parse('https://media.test/jellyfin/sso/OIDC/Start/google'),
+    supportsPwaHandoff: true,
+  );
+
+  test('prepares and redeems under the server base path without putting secrets in URLs', () async {
+    final adapter = _Adapter((options) {
+      if (options.path.contains('/Initiate/')) {
+        return {
+          'id': id,
+          'secret': secret,
+          'launch': launch,
+          'expiresAt': DateTime.now()
+              .add(const Duration(minutes: 5))
+              .toIso8601String(),
+        };
+      }
+      if (options.path.contains('/Poll/')) {
+        return {'Status': 'complete', 'Token': session};
+      }
+      return {
+        'User': {'Id': 'alice'},
+        'AccessToken': 'jellyfin-token',
+      };
+    });
+    final service = OidcPwaHandoffService(
+      dio: Dio()..httpClientAdapter = adapter,
+      exchangeStore: OidcPwaHandoffExchangeStore(),
+      deviceInfo: const DeviceInfo(
+        id: 'pwa-device',
+        name: 'My iPhone',
+        appName: 'Moonfin',
+        appVersion: 'test-version',
+      ),
+    );
+    final attempt = await service.prepare(
+      'https://media.test/jellyfin/',
+      provider,
+    );
+    expect(attempt.browserUri.path, '/jellyfin/sso/OIDC/Pwa/Start/google');
+    expect(attempt.browserUri.queryParameters, {'id': id, 'launch': launch});
+    expect(attempt.browserUri.toString(), isNot(contains(secret)));
+    final auth = await service.poll(attempt);
+    expect(auth!['AccessToken'], 'jellyfin-token');
+    expect(adapter.requests[1].data, {'Secret': secret});
+    expect(adapter.requests[2].uri.path, contains('/Pwa/Redeem/'));
+    expect(adapter.requests[2].data['Secret'], secret);
+    expect(adapter.requests[2].data['DeviceId'], 'pwa-device');
+    expect(adapter.requests[2].data['AppVersion'], 'test-version');
+    expect(
+      adapter.requests.every(
+        (r) =>
+            !r.uri.toString().contains(secret) &&
+            !r.uri.toString().contains(session),
+      ),
+      isTrue,
+    );
+    expect(
+      adapter.requests.every((r) => r.method == 'POST' && !r.followRedirects),
+      isTrue,
+    );
+  });
+
+  test('pending response does not authenticate or reuse existing Safari credentials', () async {
+    final adapter = _Adapter(
+      (options) => options.path.contains('/Initiate/')
+          ? {
+              'Id': id,
+              'Secret': secret,
+              'Launch': launch,
+              'ExpiresAt': DateTime.now()
+                  .add(const Duration(minutes: 5))
+                  .toIso8601String(),
+            }
+          : {'Status': 'pending', 'Token': null},
+    );
+    final service = OidcPwaHandoffService(
+      dio: Dio()..httpClientAdapter = adapter,
+      exchangeStore: OidcPwaHandoffExchangeStore(),
+    );
+    final attempt = await service.prepare(
+      'https://media.test/jellyfin',
+      provider,
+    );
+    expect(await service.poll(attempt), isNull);
+    expect(adapter.requests, hasLength(2));
+    await service.cancel(attempt);
+    expect(adapter.requests.last.data, {'Secret': secret, 'Cancel': true});
+    await service.discardAuthentication(attempt, {
+      'AccessToken': 'cancelled-token',
+    });
+    expect(adapter.requests.last.uri.path, '/jellyfin/Sessions/Logout');
+    expect(
+      adapter.requests.last.headers['Authorization'],
+      contains('cancelled-token'),
+    );
+    expect(
+      adapter.requests.last.uri.toString(),
+      isNot(contains('cancelled-token')),
+    );
+  });
+
+  test(
+    'rejects malformed tickets and completed responses without a session',
+    () async {
+      final adapter = _Adapter(
+        (_) => {'Id': '../escape', 'Secret': secret, 'Launch': launch},
+      );
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+      );
+      await expectLater(
+        service.prepare('https://media.test', provider),
+        throwsFormatException,
+      );
+    },
+  );
+  test(
+    'navigation shares an in-flight one-use exchange across service instances',
+    () async {
+      final authResponse = Completer<Map<String, dynamic>>();
+      final adapter = _Adapter((request) {
+        if (request.path.contains('/Poll/')) {
+          return {'Status': 'complete', 'Token': session};
+        }
+        return authResponse.future;
+      });
+      final store = OidcPwaHandoffExchangeStore();
+      String? stored;
+      OidcPwaHandoffService service() => OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: store,
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      final first = service();
+      final second = service();
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      first.remember(attempt);
+      final original = first.poll(attempt);
+      await Future<void>.delayed(Duration.zero);
+      final restored = second.restore(attempt.serverBaseUrl, [provider])!;
+      final resumed = second.poll(restored);
+      authResponse.complete({
+        'AccessToken': 'approved-token',
+        'User': {'Id': 'alice'},
+      });
+      final results = await Future.wait([original, resumed]);
+      expect(results[0], same(results[1]));
+      expect(
+        adapter.requests.where((r) => r.path.contains('/Poll/')),
+        hasLength(1),
+      );
+      expect(
+        adapter.requests.where((r) => r.path.contains('/Redeem/')),
+        hasLength(1),
+      );
+      expect(jsonDecode(stored!)['auth']['AccessToken'], 'approved-token');
+      second.acknowledge(restored);
+      expect(stored, isNull);
+    },
+  );
+
+  test(
+    'a completed result survives a fresh exchange store until acknowledged',
+    () async {
+      final adapter = _Adapter(
+        (request) => request.path.contains('/Poll/')
+            ? {'Status': 'complete', 'Token': session}
+            : {
+                'AccessToken': 'approved-token',
+                'User': {'Id': 'alice'},
+              },
+      );
+      String? stored;
+      OidcPwaHandoffService service() => OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      final first = service();
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      first.remember(attempt);
+      await first.poll(attempt);
+      final requests = adapter.requests.length;
+      final replacement = service();
+      final restored = replacement.restore(attempt.serverBaseUrl, [provider])!;
+      expect(
+        (await replacement.poll(restored))!['AccessToken'],
+        'approved-token',
+      );
+      expect(adapter.requests.length, requests);
+      replacement.acknowledge(restored);
+      expect(stored, isNull);
+    },
+  );
+
+  test('acknowledging an old request does not erase a newer request', () async {
+    String? stored;
+    final service = OidcPwaHandoffService(
+      exchangeStore: OidcPwaHandoffExchangeStore(),
+      readPending: () => stored,
+      writePending: (value) => stored = value,
+    );
+    OidcPwaHandoff attempt(String id) => OidcPwaHandoff(
+      serverBaseUrl: 'https://media.test',
+      providerId: 'google',
+      id: id,
+      secret: secret,
+      browserUri: Uri.parse('https://media.test/start'),
+      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+    );
+    final old = attempt(id);
+    final newer = attempt('n' * 43);
+    service.remember(newer);
+    service.acknowledge(old);
+    expect(jsonDecode(stored!)['id'], newer.id);
+    service.acknowledge(newer);
+    expect(stored, isNull);
+  });
+  test(
+    'cancelling a persisted completion revokes it even with a fresh store',
+    () async {
+      final adapter = _Adapter(
+        (request) => request.path.contains('/Poll/')
+            ? {'Status': 'complete', 'Token': session}
+            : {
+                'AccessToken': 'approved-token',
+                'User': {'Id': 'alice'},
+              },
+      );
+      String? stored;
+      OidcPwaHandoffService service() => OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      final first = service();
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      first.remember(attempt);
+      await first.poll(attempt);
+      await service().cancel(attempt);
+      expect(stored, isNull);
+      expect(
+        adapter.requests.where(
+          (request) => request.path.endsWith('/Sessions/Logout'),
+        ),
+        hasLength(1),
+      );
+      expect(adapter.requests.last.data, {'Secret': secret, 'Cancel': true});
+    },
+  );
+  for (final remount in [false, true]) {
+    test(
+      'a transient redemption failure retries approval without polling again (new service: $remount)',
+      () async {
+        var redemptions = 0;
+        final adapter = _Adapter((request) {
+          if (request.path.contains('/Poll/')) return {'Status': 'complete'};
+          redemptions++;
+          if (redemptions == 1) {
+            throw DioException(
+              requestOptions: request,
+              type: DioExceptionType.connectionError,
+            );
+          }
+          return {
+            'AccessToken': 'approved-token',
+            'User': {'Id': 'alice'},
+          };
+        });
+        String? stored;
+        OidcPwaHandoffService service() => OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => stored,
+          writePending: (value) => stored = value,
+        );
+        final first = service();
+        final attempt = OidcPwaHandoff(
+          serverBaseUrl: 'https://media.test/jellyfin',
+          providerId: 'google',
+          id: id,
+          secret: secret,
+          browserUri: Uri.parse('https://media.test/start'),
+          expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+        );
+        first.remember(attempt);
+        await expectLater(first.poll(attempt), throwsA(isA<DioException>()));
+        expect(jsonDecode(stored!)['approved'], true);
+        final retry = remount ? service() : first;
+        final resumed = retry.restore(attempt.serverBaseUrl, [provider])!;
+        expect((await retry.poll(resumed))!['AccessToken'], 'approved-token');
+        expect(
+          adapter.requests.where((request) => request.path.contains('/Poll/')),
+          hasLength(1),
+        );
+        expect(redemptions, 2);
+        expect(
+          adapter.requests
+              .where((request) => request.path.contains('/Redeem/'))
+              .map((request) => request.data['Secret']),
+          [secret, secret],
+        );
+        retry.acknowledge(resumed);
+      },
+    );
+  }
+  test('completion ownership blocks revocation and transfers after an unfinished screen', () async {
+    final adapter = _Adapter(
+      (request) => request.path.contains('/Poll/')
+          ? {'Status': 'complete'}
+          : {
+              'AccessToken': 'approved-token',
+              'User': {'Id': 'alice'},
+            },
+    );
+    final store = OidcPwaHandoffExchangeStore();
+    String? stored;
+    OidcPwaHandoffService service() => OidcPwaHandoffService(
+      dio: Dio()..httpClientAdapter = adapter,
+      exchangeStore: store,
+      readPending: () => stored,
+      writePending: (value) => stored = value,
+    );
+    final original = service();
+    final replacement = service();
+    final attempt = OidcPwaHandoff(
+      serverBaseUrl: 'https://media.test/jellyfin',
+      providerId: 'google',
+      id: id,
+      secret: secret,
+      browserUri: Uri.parse('https://media.test/start'),
+      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+    );
+    original.remember(attempt);
+    final auth = (await original.poll(attempt))!;
+    final completion = Completer<bool>();
+    final processing = original.processCompletion(
+      attempt,
+      () => completion.future,
+    );
+    expect(replacement.isCompleting(attempt), true);
+    var replaced = false;
+    expect(
+      await replacement.processCompletion(attempt, () async {
+        replaced = true;
+        return true;
+      }),
+      false,
+    );
+    expect(replaced, false);
+    final requests = adapter.requests.length;
+    await replacement.cancel(attempt);
+    await replacement.discardAuthentication(attempt, auth);
+    replacement.acknowledge(attempt);
+    expect(
+      adapter.requests.length,
+      requests,
+      reason: 'No cancel/logout request may race credential application',
+    );
+    expect(stored, isNotNull);
+    completion.complete(false);
+    expect(await processing, false);
+    expect(stored, isNotNull);
+    expect(replacement.isCompleting(attempt), false);
+    expect(
+      await replacement.processCompletion(attempt, () async {
+        replaced = true;
+        return true;
+      }),
+      true,
+    );
+    expect(replaced, true);
+    expect(stored, isNull);
+  });
+  for (final stage in ['cached', 'in flight', 'deferred completion']) {
+    test('a competing sign-in retires a $stage handoff', () async {
+      final redeem = Completer<Map<String, dynamic>>();
+      final loggedOut = Completer<void>();
+      final adapter = _Adapter((options) {
+        if (options.path.endsWith('/Sessions/Logout')) loggedOut.complete();
+        if (options.path.contains('/Redeem/')) return redeem.future;
+        return {'Status': 'complete'};
+      });
+      String? stored;
+      final exchanges = OidcPwaHandoffExchangeStore();
+      OidcPwaHandoffService service() => OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: exchanges,
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      final original = service();
+      final replacement = service();
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      original.remember(attempt);
+      final polling = original.poll(attempt);
+      await Future<void>.delayed(Duration.zero);
+      const auth = {'AccessToken': 'older-google-token'};
+      final completion = Completer<bool>();
+      Future<bool>? processing;
+      if (stage != 'in flight') {
+        redeem.complete(auth);
+        await polling;
+        if (stage == 'deferred completion') {
+          processing = original.processCompletion(
+            attempt,
+            () => completion.future,
+          );
+        }
+      }
+      replacement.supersedePending();
+      expect(stored, isNull);
+      expect(replacement.pendingHandoff(), isNull);
+      if (stage == 'in flight') {
+        redeem.complete(auth);
+        expect(await polling, isNull);
+      }
+      if (processing != null) {
+        expect(
+          adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+          isEmpty,
+        );
+        completion.complete(false);
+        expect(await processing, false);
+      }
+      await loggedOut.future.timeout(const Duration(seconds: 1));
+      expect(
+        adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+        hasLength(1),
+      );
+      expect(await original.poll(attempt), isNull);
+      var applied = false;
+      expect(
+        await original.processCompletion(attempt, () async {
+          applied = true;
+          return true;
+        }),
+        false,
+      );
+      expect(applied, false);
+      expect(replacement.restore(attempt.serverBaseUrl, [provider]), isNull);
+      expect(stored, isNull);
+    });
+  }
+
+  test(
+    'superseding a cold cached handoff revokes its unused credentials',
+    () async {
+      final loggedOut = Completer<void>();
+      final adapter = _Adapter((options) {
+        if (options.path.endsWith('/Sessions/Logout')) loggedOut.complete();
+        return {};
+      });
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      String? stored = jsonEncode({
+        ...attempt.toJson(),
+        'auth': {'AccessToken': 'unused-token'},
+      });
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      service.supersedePending();
+      expect(stored, isNull);
+      await loggedOut.future.timeout(const Duration(seconds: 1));
+      final logout = adapter.requests.singleWhere(
+        (r) => r.path.endsWith('/Sessions/Logout'),
+      );
+      expect(logout.headers['Authorization'], contains('unused-token'));
+      expect(await service.poll(attempt), isNull);
+    },
+  );
+  for (final stage in ['cached', 'cold', 'expired']) {
+    test(
+      'profile adoption preserves a $stage handoff token through cleanup',
+      () async {
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : {
+                  'AccessToken': 'selected-token',
+                  'User': {'Id': 'alice'},
+                },
+        );
+        String? stored;
+        OidcPwaHandoffService service() => OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => stored,
+          writePending: (value) => stored = value,
+        );
+        var handoff = service();
+        final attempt = OidcPwaHandoff(
+          serverBaseUrl: 'https://media.test/jellyfin',
+          providerId: 'google',
+          id: id,
+          secret: secret,
+          browserUri: Uri.parse('https://media.test/start'),
+          expiresAt: DateTime.now().add(
+            Duration(minutes: stage == 'expired' ? -1 : 5),
+          ),
+        );
+        handoff.remember(attempt);
+        final auth = (await handoff.poll(attempt))!;
+        if (stage == 'cold') handoff = service();
+        _registerActive(
+          _ActiveClient('https://media.test/jellyfin/', 'selected-token'),
+        );
+        addTearDown(() => GetIt.instance.reset());
+        final requests = adapter.requests.length;
+        handoff.supersedePending();
+        expect(stored, isNull);
+        expect(await handoff.poll(attempt), isNull);
+        // Stale cleanup handlers must also respect the transferred ownership,
+        // even after the active client is no longer registered.
+        await GetIt.instance.unregister<MediaServerClient>();
+        await handoff.cancel(attempt);
+        await handoff.discardAuthentication(attempt, auth);
+        expect(
+          adapter.requests.length,
+          requests,
+          reason: 'Neither logout nor server cancellation may revoke the selected token',
+        );
+      },
+    );
+  }
+  for (final mismatch in ['token', 'server']) {
+    test(
+      'profile adoption still revokes a handoff with a different $mismatch',
+      () async {
+        final adapter = _Adapter((_) => {});
+        String? stored;
+        final handoff = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => stored,
+          writePending: (value) => stored = value,
+        );
+        final attempt = OidcPwaHandoff(
+          serverBaseUrl: 'https://media.test/jellyfin',
+          providerId: 'google',
+          id: id,
+          secret: secret,
+          browserUri: Uri.parse('https://media.test/start'),
+          expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+        );
+        stored = jsonEncode({
+          ...attempt.toJson(),
+          'auth': {'AccessToken': 'unused-token'},
+        });
+        _registerActive(
+          _ActiveClient(
+            mismatch == 'server' ? 'https://other.test' : attempt.serverBaseUrl,
+            mismatch == 'token' ? 'selected-token' : 'unused-token',
+          ),
+        );
+        addTearDown(() => GetIt.instance.reset());
+        await handoff.cancel(attempt);
+        expect(stored, isNull);
+        expect(
+          adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+          hasLength(1),
+        );
+        expect(
+          adapter.requests.where((r) => (r.data as Map?)?['Cancel'] == true),
+          hasLength(1),
+        );
+      },
+    );
+  }
+  test(
+    'acknowledged credentials cannot be redeemed or processed by a replacement',
+    () async {
+      final adapter = _Adapter(
+        (options) => options.path.contains('/Poll/')
+            ? {'Status': 'complete'}
+            : {
+                'AccessToken': 'token',
+                'User': {'Id': 'alice'},
+              },
+      );
+      String? stored;
+      final exchanges = OidcPwaHandoffExchangeStore();
+      OidcPwaHandoffService service() => OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: exchanges,
+        readPending: () => stored,
+        writePending: (value) => stored = value,
+      );
+      final original = service();
+      final replacement = service();
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      original.remember(attempt);
+      await original.poll(attempt);
+      // The replacement has already read the same result while a PIN dialog
+      // belongs to the first screen.
+      await replacement.poll(attempt);
+      expect(await original.processCompletion(attempt, () async => true), true);
+      final requests = adapter.requests.length;
+      expect(stored, isNull);
+      expect(replacement.isRetired(attempt), true);
+      expect(await replacement.poll(attempt), isNull);
+      expect(
+        await replacement.processCompletion(attempt, () async {
+          fail('An acknowledged PIN outcome must not be delivered again');
+        }),
+        false,
+      );
+      replacement.remember(attempt);
+      expect(replacement.restore(attempt.serverBaseUrl, [provider]), isNull);
+      expect(adapter.requests.length, requests);
+    },
+  );
+
+  test(
+    'staged identity parsing validates credentials without importing them',
+    () {
+      expect(
+        parseOidcHandoffCredentials({
+          'UserId': 'alice',
+          'AccessToken': 'token',
+        }),
+        (userId: 'alice', accessToken: 'token'),
+      );
+      for (final invalid in <Map<String, dynamic>>[
+        {},
+        {
+          'User': {'Id': 'alice'},
+        },
+        {'AccessToken': 'token'},
+        {
+          'User': {'Id': ''},
+          'AccessToken': 'token',
+        },
+        {'UserId': 'alice', 'AccessToken': ''},
+      ]) {
+        expect(
+          () => parseOidcHandoffCredentials(invalid),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
+  test(
+    'rejected completion revokes credentials only after releasing its lease',
+    () async {
+      final adapter = _Adapter(
+        (options) => options.path.contains('/Poll/')
+            ? {'Status': 'complete'}
+            : {'AccessToken': 'rejected-token'},
+      );
+      String? pending;
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => pending,
+        writePending: (value) => pending = value,
+      );
+      final attempt = OidcPwaHandoff(
+        serverBaseUrl: 'https://media.test/jellyfin',
+        providerId: 'google',
+        id: id,
+        secret: secret,
+        browserUri: Uri.parse('https://media.test/start'),
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      service.remember(attempt);
+      final auth = (await service.poll(attempt))!;
+      final handled = Completer<bool>();
+      final processing = service.processCompletion(attempt, () {
+        service.rejectCompletion(auth);
+        return handled.future;
+      });
+      expect(service.isCompleting(attempt), true);
+      expect(adapter.requests, hasLength(2));
+      expect(pending, isNotNull);
+      handled.complete(true);
+      expect(await processing, true);
+      expect(pending, isNull);
+      expect(service.isCompleting(attempt), false);
+      expect(service.isRetired(attempt), true);
+      expect(
+        adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+        hasLength(1),
+      );
+      expect(
+        adapter.requests.where((r) => (r.data as Map?)?['Cancel'] == true),
+        hasLength(1),
+      );
+      expect(await service.poll(attempt), isNull);
+    },
+  );
+
+  group('saved handoff credential cleanup', () {
+    late _ControlledStore saved;
+    late UserRepository users;
+    final server = Server(
+      id: 'local-server',
+      name: 'Jellyfin',
+      address: 'https://media.test/jellyfin/',
+      version: '12',
+      serverType: ServerType.jellyfin,
+      dateAdded: DateTime(2026),
+    );
+    PrivateUser user(
+      String id,
+      String token, {
+      String serverId = 'local-server',
+    }) => PrivateUser(
+      id: id,
+      name: id,
+      serverId: serverId,
+      accessToken: token,
+      lastUsed: DateTime(2026),
+    );
+    final attempt = OidcPwaHandoff(
+      serverBaseUrl: 'https://media.test/jellyfin',
+      providerId: 'google',
+      id: id,
+      secret: secret,
+      browserUri: Uri.parse('https://media.test/start'),
+      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+    );
+    const revoked = {
+      'AccessToken': 'revoked-token',
+      'User': {'Id': 'alice'},
+    };
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      saved = _ControlledStore();
+      await saved.init();
+      await saved.putServer(server);
+      // Use a distinct server ID for the same token on an unrelated server.
+      await saved.putServer(
+        Server(
+          id: 'other-server',
+          name: 'Other',
+          address: 'https://other.test',
+          version: '12',
+          serverType: ServerType.jellyfin,
+          dateAdded: DateTime(2026),
+        ),
+      );
+      await saved.putUser(user('alice', 'revoked-token'));
+      await saved.putUser(user('bob', 'other-token'));
+      await saved.putUser(
+        user('alice', 'revoked-token', serverId: 'other-server'),
+      );
+      users = UserRepository()..setCurrentUser(user('alice', 'revoked-token'));
+      GetIt.instance
+        ..registerSingleton<AuthenticationStore>(saved)
+        ..registerSingleton<UserRepository>(users);
+    });
+    tearDown(() async {
+      users.dispose();
+      await GetIt.instance.reset();
+    });
+
+    for (final action in ['cancel', 'discard', 'supersede', 'offline']) {
+      test(
+        '$action removes only matching saved credentials before revocation',
+        () async {
+          final loggedOut = Completer<void>();
+          final adapter = _Adapter((options) {
+            if (options.path.endsWith('/Sessions/Logout')) {
+              expect(saved.getUser(server.id, 'alice'), isNull);
+              expect(users.currentUser, isNull);
+              loggedOut.complete();
+              if (action == 'offline') {
+                throw DioException(requestOptions: options);
+              }
+            }
+            return {};
+          });
+          String? pending = jsonEncode({...attempt.toJson(), 'auth': revoked});
+          final service = OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          switch (action) {
+            case 'cancel':
+              await service.cancel(attempt);
+            case 'discard' || 'offline':
+              await service.discardAuthentication(attempt, revoked);
+            case 'supersede':
+              service.supersedePending();
+          }
+          await loggedOut.future.timeout(const Duration(seconds: 1));
+          expect(pending, isNull);
+          expect(saved.getUser(server.id, 'alice'), isNull);
+          expect(saved.getUser(server.id, 'bob')!.accessToken, 'other-token');
+          expect(
+            saved.getUser('other-server', 'alice')!.accessToken,
+            'revoked-token',
+          );
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          expect(coldStore.getUser(server.id, 'alice'), isNull);
+        },
+      );
+    }
+
+    for (final state in ['unused', 'newer', 'adopted']) {
+      test('cold-start expiry cleans $state credentials safely', () async {
+        final expired = OidcPwaHandoff(
+          serverBaseUrl: attempt.serverBaseUrl,
+          providerId: attempt.providerId,
+          id: attempt.id,
+          secret: attempt.secret,
+          browserUri: attempt.browserUri,
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+        );
+        if (state == 'newer') {
+          final newer = user('alice', 'newer-token');
+          await saved.putUser(newer);
+          users.setCurrentUser(newer);
+        } else if (state == 'adopted') {
+          _registerActive(_ActiveClient(server.address, 'revoked-token'));
+        }
+        final loggedOut = Completer<void>();
+        final adapter = _Adapter((options) {
+          if (options.path.endsWith('/Sessions/Logout')) loggedOut.complete();
+          return {};
+        });
+        String? pending = jsonEncode({...expired.toJson(), 'auth': revoked});
+        final service = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        expect(service.pendingHandoff(), isNull);
+        expect(pending, isNull);
+        if (state == 'adopted') {
+          expect(adapter.requests, isEmpty);
+          expect(
+            saved.getUser(server.id, 'alice')!.accessToken,
+            'revoked-token',
+          );
+        } else {
+          await loggedOut.future.timeout(const Duration(seconds: 1));
+          expect(
+            saved.getUser(server.id, 'alice')?.accessToken,
+            state == 'newer' ? 'newer-token' : null,
+          );
+          expect(
+            adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+            hasLength(1),
+          );
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          expect(
+            coldStore.getUser(server.id, 'alice')?.accessToken,
+            state == 'newer' ? 'newer-token' : null,
+          );
+        }
+        expect(saved.getUser(server.id, 'bob')!.accessToken, 'other-token');
+        expect(
+          saved.getUser('other-server', 'alice')!.accessToken,
+          'revoked-token',
+        );
+        expect(service.isRetired(expired), true);
+        expect(await service.poll(expired), isNull);
+      });
+    }
+
+    test('cold expiry without cached credentials cancels the server request without redeeming it', () async {
+      final cancelled = Completer<void>();
+      final adapter = _Adapter((options) {
+        if ((options.data as Map?)?['Cancel'] == true) cancelled.complete();
+        return {};
+      });
+      String? pending = jsonEncode({
+        ...attempt.toJson(),
+        'expiresAt': DateTime.now()
+            .subtract(const Duration(minutes: 1))
+            .toIso8601String(),
+      });
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => pending,
+        writePending: (value) => pending = value,
+      );
+      expect(service.pendingHandoff(), isNull);
+      await cancelled.future.timeout(const Duration(seconds: 1));
+      expect(pending, isNull);
+      expect(adapter.requests, hasLength(1));
+      expect(saved.getUser(server.id, 'alice'), isNotNull);
+    });
+
+    test('an older handoff cannot delete newer saved credentials for the same user', () async {
+      final newer = user('alice', 'newer-token');
+      await saved.putUser(newer);
+      users.setCurrentUser(newer);
+      final adapter = _Adapter((_) => {});
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+      );
+      await service.discardAuthentication(attempt, revoked);
+      expect(saved.getUser(server.id, 'alice')!.accessToken, 'newer-token');
+      expect(users.currentUser, same(newer));
+      expect(
+        adapter.requests.single.headers['Authorization'],
+        contains('revoked-token'),
+      );
+    });
+
+    for (final committedToken in <String?>[null, 'previous-token']) {
+      test(
+        'a mutated client is not proof of adoption (committed: $committedToken)',
+        () async {
+          GetIt.instance.registerSingleton<MediaServerClient>(
+            _ActiveClient(server.address, 'revoked-token'),
+          );
+          GetIt.instance.registerSingleton<SessionRepository>(
+            _CommittedSession(
+              committedToken == null
+                  ? null
+                  : (
+                      serverBaseUrl: attempt.serverBaseUrl,
+                      accessToken: committedToken,
+                    ),
+            ),
+          );
+          final adapter = _Adapter((_) => {});
+          String? pending = jsonEncode({...attempt.toJson(), 'auth': revoked});
+          final service = OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          await service.cancel(attempt);
+          expect(saved.getUser(server.id, 'alice'), isNull);
+          expect(
+            adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+            hasLength(1),
+          );
+          expect(pending, isNull);
+        },
+      );
+    }
+
+    test(
+      'inactive profile rollback retires the request before yielding',
+      () async {
+        final before = user(
+          'alice',
+          'old-profile-token',
+        ).copyWith(name: 'Saved Alice', isAdministrator: true);
+        await saved.putUser(before);
+        final active = saved.getUser(server.id, 'bob')!;
+        users.setCurrentUser(active);
+        String? pending;
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : revoked,
+        );
+        final exchanges = OidcPwaHandoffExchangeStore();
+        OidcPwaHandoffService service() => OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: exchanges,
+          readPending: () => pending,
+          writePending: (value) => pending = value,
+        );
+        final original = service();
+        final replacement = service();
+        original.remember(attempt);
+        final auth = (await original.poll(attempt))!;
+        final processing = original.processCompletion(attempt, () async {
+          final imported = user('alice', 'revoked-token');
+          await saved.putUser(imported);
+          users.setCurrentUser(imported);
+          original.rejectCompletion(auth);
+          saved.releaseWrite = Completer<void>();
+          return true;
+        });
+        await saved.writeBlocked.future.timeout(const Duration(seconds: 1));
+        expect(original.isCompleting(attempt), true);
+        expect(replacement.isRetired(attempt), true);
+        expect(await replacement.poll(attempt), isNull);
+        expect(
+          await replacement.processCompletion(attempt, () async {
+            fail(
+              'A replacement must not run while rejection rollback is in progress',
+            );
+          }),
+          false,
+        );
+        expect(adapter.requests, hasLength(2));
+        expect(saved.getUser(server.id, 'alice')!.toJson(), before.toJson());
+        expect(users.currentUser, same(active));
+        saved.releaseWrite!.complete();
+        expect(await processing, true);
+        expect(original.isCompleting(attempt), false);
+        expect(pending, isNull);
+        expect(
+          adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+          hasLength(1),
+        );
+        final coldStore = AuthenticationStore();
+        await coldStore.init();
+        expect(
+          coldStore.getUser(server.id, 'alice')!.toJson(),
+          before.toJson(),
+        );
+      },
+    );
+
+    test(
+      'rollback does not overwrite a newer token saved for the inactive target',
+      () async {
+        await saved.putUser(user('alice', 'old-profile-token'));
+        final active = saved.getUser(server.id, 'bob')!;
+        users.setCurrentUser(active);
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : revoked,
+        );
+        final service = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+        );
+        final auth = (await service.poll(attempt))!;
+        final newer = user('alice', 'newer-token');
+        expect(
+          await service.processCompletion(attempt, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            await saved.putUser(newer);
+            users.setCurrentUser(newer);
+            service.rejectCompletion(auth);
+            return true;
+          }),
+          true,
+        );
+        expect(saved.getUser(server.id, 'alice')!.accessToken, 'newer-token');
+        expect(users.currentUser, same(newer));
+        expect(
+          adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+          hasLength(1),
+        );
+      },
+    );
+
+    for (final expired in [false, true]) {
+      test(
+        'cold restart preserves a completed session (expired: $expired)',
+        () async {
+          final pendingAttempt = OidcPwaHandoff(
+            serverBaseUrl: attempt.serverBaseUrl,
+            providerId: attempt.providerId,
+            id: attempt.id,
+            secret: attempt.secret,
+            browserUri: attempt.browserUri,
+            expiresAt: DateTime.now().add(Duration(minutes: expired ? -1 : 5)),
+          );
+          final pendingSnapshot = jsonEncode({
+            ...pendingAttempt.toJson(),
+            'auth': revoked,
+          });
+          expect(
+            await saved.markSessionCommitted(
+              server.id,
+              'alice',
+              'revoked-token',
+            ),
+            true,
+          );
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          await GetIt.instance.unregister<AuthenticationStore>();
+          GetIt.instance.registerSingleton<AuthenticationStore>(coldStore);
+          users.setCurrentUser(null);
+          expect(GetIt.instance.isRegistered<SessionRepository>(), false);
+          final adapter = _Adapter((_) => {});
+          String? pending = pendingSnapshot;
+          final service = OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          expect(service.pendingHandoff(), isNull);
+          expect(pending, isNull);
+          expect(service.isRetired(pendingAttempt), true);
+          await service.cancel(pendingAttempt);
+          await service.discardAuthentication(pendingAttempt, revoked);
+          expect(adapter.requests, isEmpty);
+          final profile = coldStore.getUser(server.id, 'alice')!;
+          expect(profile.accessToken, 'revoked-token');
+          expect(profile.sessionCommitted, true);
+        },
+      );
+    }
+
+    test(
+      'commit ownership is token-specific and survives profile updates',
+      () async {
+        expect(
+          await saved.markSessionCommitted(
+            server.id,
+            'alice',
+            'different-token',
+          ),
+          false,
+        );
+        expect(saved.getUser(server.id, 'alice')!.sessionCommitted, false);
+        expect(
+          await saved.markSessionCommitted(server.id, 'alice', 'revoked-token'),
+          true,
+        );
+        await saved.putUser(
+          user('alice', 'revoked-token').copyWith(name: 'Updated'),
+        );
+        expect(saved.getUser(server.id, 'alice')!.sessionCommitted, true);
+        final committed = saved.getUser(server.id, 'alice')!;
+        expect(
+          committed.copyWith(accessToken: 'new-import').sessionCommitted,
+          false,
+        );
+        await saved.putUser(user('alice', 'new-import'));
+        final coldStore = AuthenticationStore();
+        await coldStore.init();
+        expect(coldStore.getUser(server.id, 'alice')!.sessionCommitted, false);
+      },
+    );
+
+    test('commit persists the resolved token for a legacy profile', () async {
+      await saved.putUser(user('legacy', ''));
+      expect(
+        await saved.markSessionCommitted(server.id, 'legacy', 'resolved-token'),
+        true,
+      );
+      final coldStore = AuthenticationStore();
+      await coldStore.init();
+      expect(
+        coldStore.getUser(server.id, 'legacy')!.accessToken,
+        'resolved-token',
+      );
+      expect(coldStore.getUser(server.id, 'legacy')!.sessionCommitted, true);
+    });
+
+    for (final terminal in ['reject', 'cancel', 'expire']) {
+      test(
+        'an interrupted import retains the original snapshot through $terminal',
+        () async {
+          final request = _ExpiringHandoff(attempt);
+          final loggedOut = Completer<void>();
+          final before = user('alice', 'original-profile-token').copyWith(
+            name: 'Original Alice',
+            isAdministrator: true,
+            sessionCommitted: true,
+          );
+          await saved.putUser(before);
+          final active = saved.getUser(server.id, 'bob')!;
+          users.setCurrentUser(active);
+          final adapter = _Adapter((options) {
+            if (options.path.endsWith('/Sessions/Logout')) loggedOut.complete();
+            return options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked;
+          });
+          final exchanges = OidcPwaHandoffExchangeStore();
+          String? pending;
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: exchanges,
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(request);
+          await original.poll(request);
+          expect(
+            await original.processCompletion(request, () async {
+              final imported = user('alice', 'revoked-token');
+              await saved.putUser(imported);
+              users.setCurrentUser(imported);
+              return false; // The originating screen was disposed after import.
+            }),
+            false,
+          );
+          expect(
+            saved.getUser(server.id, 'alice')!.accessToken,
+            'revoked-token',
+          );
+          expect(pending, isNotNull);
+          final replacement = service();
+          if (terminal == 'reject') {
+            final resumed = (await replacement.poll(request))!;
+            expect(
+              await replacement.processCompletion(request, () async {
+                // Another screen imported the cached result before rejecting it.
+                await saved.putUser(user('alice', 'revoked-token'));
+                replacement.rejectCompletion(resumed);
+                return true;
+              }),
+              true,
+            );
+          } else if (terminal == 'cancel') {
+            await replacement.cancel(request);
+          } else {
+            request.forceExpired = true;
+            expect(replacement.pendingHandoff(), isNull);
+          }
+          await loggedOut.future.timeout(const Duration(seconds: 1));
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          expect(
+            coldStore.getUser(server.id, 'alice')!.toJson(),
+            before.toJson(),
+          );
+          expect(users.currentUser, same(active));
+          expect(pending, isNull);
+          expect(
+            adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+            hasLength(1),
+          );
+          expect(await original.poll(request), isNull);
+        },
+      );
+    }
+
+    test('credentials adopted by the active profile remain saved', () async {
+      _registerActive(_ActiveClient(server.address, 'revoked-token'));
+      final adapter = _Adapter((_) => {});
+      String? pending = jsonEncode({...attempt.toJson(), 'auth': revoked});
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+        readPending: () => pending,
+        writePending: (value) => pending = value,
+      );
+      await service.cancel(attempt);
+      expect(saved.getUser(server.id, 'alice')!.accessToken, 'revoked-token');
+      expect((users.currentUser as PrivateUser).accessToken, 'revoked-token');
+      expect(adapter.requests, isEmpty);
+      expect(pending, isNull);
+    });
+
+    test('a new token saved during revocation survives cleanup', () async {
+      final newer = user('alice', 'newer-token');
+      final adapter = _Adapter((_) async {
+        expect(saved.getUser(server.id, 'alice'), isNull);
+        await saved.putUser(newer);
+        users.setCurrentUser(newer);
+        return {};
+      });
+      final service = OidcPwaHandoffService(
+        dio: Dio()..httpClientAdapter = adapter,
+        exchangeStore: OidcPwaHandoffExchangeStore(),
+      );
+      await service.discardAuthentication(attempt, revoked);
+      expect(saved.getUser(server.id, 'alice')!.accessToken, 'newer-token');
+      expect(users.currentUser, same(newer));
+    });
+  });
+}

@@ -8,12 +8,14 @@ import 'package:server_core/server_core.dart';
 
 import '../../../auth/repositories/server_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../auth/store/authentication_preferences.dart';
 import '../../../auth/store/credential_store.dart';
 import '../../../data/services/connectivity_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../platform/web_runtime_config.dart';
 import '../../../util/pin_code_util.dart';
+import '../../../util/server_url.dart';
 import '../../../preference/preference_constants.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
@@ -34,10 +36,12 @@ String unauthenticatedStartupRoute({
 
 class StartupScreen extends StatefulWidget {
   final bool bootstrapActiveSession;
+  final OidcPwaHandoffService? handoffService;
 
   const StartupScreen({
     super.key,
     this.bootstrapActiveSession = false,
+    this.handoffService,
   });
 
   @override
@@ -106,6 +110,30 @@ class _StartupScreenState extends State<StartupScreen>
     }
 
     await serverRepo.loadStoredServers();
+    if (!mounted) return;
+
+    // An explicit browser sign-in takes priority over the previous account,
+    // including the active-session bootstrap shortcut after a cold relaunch.
+    final handoff = (widget.handoffService ?? OidcPwaHandoffService())
+        .pendingHandoff();
+    if (handoff != null) {
+      final server = serverRepo.servers
+          .where(
+            (s) =>
+                s.serverType == ServerType.jellyfin &&
+                normalizeServerBaseUrl(s.address) == handoff.serverBaseUrl,
+          )
+          .firstOrNull;
+      if (server != null) {
+        context.go(
+          Uri(
+            path: Destinations.login,
+            queryParameters: {'serverId': server.id},
+          ).toString(),
+        );
+        return;
+      }
+    }
 
     if (widget.bootstrapActiveSession && session.activeUserId != null) {
       await _waitForNetworkSettle();
@@ -138,7 +166,8 @@ class _StartupScreenState extends State<StartupScreen>
       pinEnabledForAutoLoginUser = pinUtil.isPinEnabled;
     }
 
-    final restored = (authPrefs.shouldAlwaysAuthenticate || pinEnabledForAutoLoginUser)
+    final restored =
+        (authPrefs.shouldAlwaysAuthenticate || pinEnabledForAutoLoginUser)
         ? false
         : await session.restoreSession();
 
@@ -197,9 +226,7 @@ class _StartupScreenState extends State<StartupScreen>
       barrierDismissible: true,
       builder: (context) => AlertDialog.adaptive(
         title: Text(l10n.secureStorageUnavailable),
-        content: Text(
-          l10n.secureStorageUnavailableMessage,
-        ),
+        content: Text(l10n.secureStorageUnavailableMessage),
         actions: [
           adaptiveDialogAction(
             onPressed: () => Navigator.of(context).pop(),

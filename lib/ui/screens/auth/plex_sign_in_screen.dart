@@ -9,6 +9,7 @@ import 'package:server_core/server_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../auth/repositories/plex_repository.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../data/services/plex_tv_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../util/platform_detection.dart';
@@ -133,6 +134,7 @@ class _PlexSignInScreenState extends State<PlexSignInScreen> {
       final connected = await _plexRepository.connect(server, token);
       if (!mounted) return;
       if (connected) {
+        OidcPwaHandoffService().supersedePending();
         context.go(Destinations.home);
         return;
       }

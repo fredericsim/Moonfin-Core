@@ -1,0 +1,635 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:get_it/get_it.dart';
+import 'package:server_core/server_core.dart';
+
+import '../../util/server_url.dart';
+import '../models/user.dart';
+import '../repositories/user_repository.dart';
+import '../repositories/session_repository.dart';
+import '../store/authentication_store.dart';
+import 'oidc_browser_navigation.dart';
+import 'oidc_provider_service.dart';
+
+/// Inspect staged credentials without importing them into the cached client,
+/// saved profiles, or current-user state before PIN verification succeeds.
+({String userId, String accessToken}) parseOidcHandoffCredentials(
+  Map<String, dynamic> result,
+) {
+  final user = result['User'];
+  final userId =
+      (user is Map ? user['Id'] : null)?.toString() ??
+      result['UserId']?.toString();
+  final token = result['AccessToken'];
+  if (userId == null || userId.isEmpty || token is! String || token.isEmpty) {
+    throw const FormatException('Invalid handoff credentials');
+  }
+  return (userId: userId, accessToken: token);
+}
+
+class OidcPwaHandoff {
+  final String serverBaseUrl;
+  final String providerId;
+  final String id;
+  final String secret;
+  final Uri browserUri;
+  final DateTime expiresAt;
+
+  const OidcPwaHandoff({
+    required this.serverBaseUrl,
+    required this.providerId,
+    required this.id,
+    required this.secret,
+    required this.browserUri,
+    required this.expiresAt,
+  });
+
+  bool get expired => !expiresAt.isAfter(DateTime.now());
+
+  Map<String, Object> toJson() => {
+    'server': serverBaseUrl,
+    'provider': providerId,
+    'id': id,
+    'secret': secret,
+    'browserUri': browserUri.toString(),
+    'expiresAt': expiresAt.toIso8601String(),
+  };
+}
+
+/// Shared by the sign-in screens so navigation cannot race a one-use exchange.
+/// Tests can supply an isolated store instead of the application-wide instance.
+class OidcPwaHandoffExchangeStore {
+  final _entries = <String, _HandoffExchange>{};
+  final _retired = <String>{};
+  final _adopted = <String>{};
+}
+
+class _HandoffExchange {
+  _HandoffExchange(this.handoff);
+  final OidcPwaHandoff handoff;
+  Future<Map<String, dynamic>?>? pending;
+  Map<String, dynamic>? auth;
+  bool approved = false;
+  bool rejected = false;
+  Object? completionOwner;
+  _AuthenticationSnapshot? previous;
+  bool rollbackApplied = false;
+}
+
+class _AuthenticationSnapshot {
+  _AuthenticationSnapshot(OidcPwaHandoff handoff, Map<String, dynamic>? auth)
+    : client = GetIt.instance.isRegistered<MediaServerClient>()
+          ? GetIt.instance<MediaServerClient>()
+          : null,
+      user = GetIt.instance.isRegistered<UserRepository>()
+          ? GetIt.instance<UserRepository>().currentUser
+          : null {
+    token = client?.accessToken;
+    userId = client?.userId;
+    final target = auth?['User'];
+    final targetId =
+        (target is Map ? target['Id'] : null)?.toString() ??
+        auth?['UserId']?.toString();
+    if (targetId != null &&
+        GetIt.instance.isRegistered<AuthenticationStore>()) {
+      final store = GetIt.instance<AuthenticationStore>();
+      for (final server in store.getServers()) {
+        if (normalizeServerBaseUrl(server.address) != handoff.serverBaseUrl) {
+          continue;
+        }
+        final profile = store.getUser(server.id, targetId);
+        if (profile != null) profiles.add(profile);
+      }
+    }
+  }
+  final MediaServerClient? client;
+  final User? user;
+  late final String? token;
+  late final String? userId;
+  final profiles = <PrivateUser>[];
+}
+
+/// A short-lived request secret stays in the PWA. Safari gets a separate,
+/// single-use launch nonce; the Jellyfin token never travels in a URL.
+class OidcPwaHandoffService {
+  final Dio _dio;
+  final DeviceInfo? deviceInfo;
+  static final _sharedExchanges = OidcPwaHandoffExchangeStore();
+  final OidcPwaHandoffExchangeStore _exchanges;
+  final String? Function() _readPending;
+  final void Function(String?) _writePending;
+
+  OidcPwaHandoffService({
+    Dio? dio,
+    this.deviceInfo,
+    OidcPwaHandoffExchangeStore? exchangeStore,
+    String? Function()? readPending,
+    void Function(String?)? writePending,
+  }) : _dio = dio ?? Dio(),
+       _exchanges = exchangeStore ?? _sharedExchanges,
+       _readPending = readPending ?? readOidcPendingHandoff,
+       _writePending = writePending ?? writeOidcPendingHandoff {
+    if (dio == null) configureServerDio(_dio);
+  }
+
+  Future<OidcPwaHandoff> prepare(String baseUrl, OidcProvider provider) async {
+    _pruneExchanges();
+    final base = normalizeServerBaseUrl(baseUrl);
+    final response = await _dio.post<Map<String, dynamic>>(
+      '$base/sso/OIDC/Pwa/Initiate/${Uri.encodeComponent(provider.id)}',
+      options: _options,
+    );
+    final data = response.data!;
+    // Accept both ASP.NET serializer casing conventions.
+    String read(String key) =>
+        (data[key] ?? data['${key[0].toLowerCase()}${key.substring(1)}'])
+            as String;
+    final id = read('Id');
+    final secret = read('Secret');
+    final launch = read('Launch');
+    if (![id, secret, launch].every(_validToken)) {
+      throw const FormatException('Invalid handoff response');
+    }
+    return OidcPwaHandoff(
+      serverBaseUrl: base,
+      providerId: provider.id,
+      id: id,
+      secret: secret,
+      browserUri: Uri.parse(
+        '$base/sso/OIDC/Pwa/Start/${Uri.encodeComponent(provider.id)}',
+      ).replace(queryParameters: {'id': id, 'launch': launch}),
+      expiresAt: DateTime.parse(read('ExpiresAt')),
+    );
+  }
+
+  String _key(OidcPwaHandoff handoff) => jsonEncode([
+    handoff.serverBaseUrl,
+    handoff.providerId,
+    handoff.id,
+    handoff.secret,
+  ]);
+
+  bool _matches(Map<String, dynamic> value, OidcPwaHandoff handoff) =>
+      value['server'] == handoff.serverBaseUrl &&
+      value['provider'] == handoff.providerId &&
+      value['id'] == handoff.id &&
+      value['secret'] == handoff.secret;
+
+  Map<String, dynamic>? _pendingJson() {
+    try {
+      final raw = _readPending();
+      return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _pruneExchanges() {
+    for (final item in _exchanges._entries.entries.toList()) {
+      if (!item.value.handoff.expired || item.value.completionOwner != null) {
+        continue;
+      }
+      _exchanges._retired.add(item.key);
+      unawaited(cancel(item.value.handoff));
+    }
+  }
+
+  /// Retired identities cannot be redeemed or delivered by a stale widget.
+  bool isRetired(OidcPwaHandoff handoff) =>
+      _exchanges._retired.contains(_key(handoff)) ||
+      _exchanges._adopted.contains(_key(handoff));
+
+  /// Share the exchange and retain its result until a screen acknowledges it.
+  Future<Map<String, dynamic>?> poll(OidcPwaHandoff handoff) {
+    _pruneExchanges();
+    final key = _key(handoff);
+    if (isRetired(handoff)) {
+      return Future.value(null);
+    }
+    final exchange = _exchanges._entries.putIfAbsent(
+      key,
+      () => _HandoffExchange(handoff),
+    );
+    final stored = _pendingJson();
+    if (exchange.auth == null &&
+        stored != null &&
+        _matches(stored, handoff) &&
+        !handoff.expired) {
+      exchange.auth = stored['auth'] as Map<String, dynamic>?;
+      exchange.approved = stored['approved'] == true;
+    }
+    if (exchange.auth != null) return Future.value(exchange.auth);
+    if (exchange.pending != null) return exchange.pending!;
+    late final Future<Map<String, dynamic>?> pending;
+    pending = pollOnce(handoff)
+        .then((auth) {
+          if (auth != null && _exchanges._retired.contains(key)) {
+            unawaited(discardAuthentication(handoff, auth));
+            return null;
+          }
+          if (auth != null && identical(_exchanges._entries[key], exchange)) {
+            exchange.auth = auth;
+            final stored = _pendingJson();
+            if (stored != null && _matches(stored, handoff)) {
+              _writePending(jsonEncode({...stored, 'auth': auth}));
+            }
+          }
+          return auth;
+        })
+        .whenComplete(() {
+          if (identical(exchange.pending, pending)) exchange.pending = null;
+        });
+    exchange.pending = pending;
+    return pending;
+  }
+
+  /// Performs one network poll/exchange. Ownership and result retention are
+  /// handled by [poll], independently of the lifetime of the calling widget.
+  @protected
+  Future<Map<String, dynamic>?> pollOnce(OidcPwaHandoff handoff) async {
+    final exchange = _exchanges._entries[_key(handoff)]!;
+    if (!exchange.approved) {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '${handoff.serverBaseUrl}/sso/OIDC/Pwa/Poll/${handoff.id}',
+        data: {'Secret': handoff.secret},
+        options: _options,
+      );
+      final data = response.data!;
+      if ((data['Status'] ?? data['status']) != 'complete') return null;
+      exchange.approved = true;
+      final stored = _pendingJson();
+      if (stored != null && _matches(stored, handoff)) {
+        _writePending(jsonEncode({...stored, 'approved': true}));
+      }
+    }
+    final result = await _dio.post<Map<String, dynamic>>(
+      '${handoff.serverBaseUrl}/sso/OIDC/Pwa/Redeem/${handoff.id}',
+      data: {
+        'Secret': handoff.secret,
+        'App': deviceInfo?.appName ?? 'Moonfin',
+        'DeviceName': deviceInfo?.name ?? 'Moonfin PWA',
+        if (deviceInfo != null) 'DeviceId': deviceInfo!.id,
+        if (deviceInfo != null) 'AppVersion': deviceInfo!.appVersion,
+      },
+      options: _options,
+    );
+    return result.data!;
+  }
+
+  /// Applying credentials is a commit phase: it cannot race cancellation or
+  /// another screen applying the same result. Navigation does not own this
+  /// lease; the processing callback releases it when it actually finishes.
+  bool isCompleting(OidcPwaHandoff handoff) =>
+      _exchanges._entries[_key(handoff)]?.completionOwner != null;
+
+  /// A handled failure must revoke the staged session after the callback
+  /// releases its completion lease. Match only the delivered result it owns.
+  void rejectCompletion(Map<String, dynamic> auth) {
+    for (final exchange in _exchanges._entries.values) {
+      if (exchange.completionOwner != null && identical(exchange.auth, auth)) {
+        exchange.rejected = true;
+      }
+    }
+  }
+
+  Future<bool> processCompletion(
+    OidcPwaHandoff handoff,
+    Future<bool> Function() process,
+  ) async {
+    final exchange = _exchanges._entries[_key(handoff)];
+    if (exchange == null ||
+        exchange.completionOwner != null ||
+        _exchanges._retired.contains(_key(handoff))) {
+      return false;
+    }
+    final owner = Object();
+    final previous = exchange.previous ??= _AuthenticationSnapshot(
+      handoff,
+      exchange.auth,
+    );
+    exchange.completionOwner = owner;
+    exchange.rejected = false;
+    var processed = false;
+    try {
+      processed = await process();
+      // A disposed widget may report interruption after its switch committed.
+      // The committed credentials, rather than widget lifetime, decide whether
+      // this attempt has completed and its persisted request can be removed.
+      if (!processed &&
+          exchange.auth != null &&
+          _authenticationInUse(handoff, exchange.auth!)) {
+        processed = true;
+      }
+      return processed;
+    } finally {
+      if (identical(exchange.completionOwner, owner)) {
+        if (processed && exchange.rejected) {
+          // Retire before yielding for rollback. Keep the lease until rollback
+          // finishes so neither redelivery nor cancellation can interleave it.
+          _exchanges._retired.add(_key(handoff));
+          try {
+            await _restoreRejectedAuthentication(
+              handoff,
+              exchange.auth,
+              previous,
+            );
+            exchange.rollbackApplied = true;
+          } finally {
+            exchange.completionOwner = null;
+            await cancel(handoff);
+          }
+        } else {
+          exchange.completionOwner = null;
+          if (processed) {
+            acknowledge(handoff);
+          } else if (_exchanges._retired.contains(_key(handoff))) {
+            unawaited(cancel(handoff));
+          }
+        }
+      }
+    }
+  }
+
+  /// Profile selection may adopt credentials saved by an interrupted handoff.
+  /// Once adopted, their lifetime belongs to the normal session repository.
+  bool _authenticationInUse(OidcPwaHandoff handoff, Map<String, dynamic> auth) {
+    final key = _key(handoff);
+    if (_exchanges._adopted.contains(key)) return true;
+    final token = auth['AccessToken'];
+    if (token is! String || token.isEmpty) return false;
+    final committed = GetIt.instance.isRegistered<SessionRepository>()
+        ? GetIt.instance<SessionRepository>().committedAuthentication
+        : null;
+    var inUse =
+        committed?.accessToken == token &&
+        committed?.serverBaseUrl == handoff.serverBaseUrl;
+    if (!inUse && GetIt.instance.isRegistered<AuthenticationStore>()) {
+      final store = GetIt.instance<AuthenticationStore>();
+      inUse = store.getServers().any(
+        (server) =>
+            normalizeServerBaseUrl(server.address) == handoff.serverBaseUrl &&
+            store
+                .getUsers(server.id)
+                .any(
+                  (user) => user.accessToken == token && user.sessionCommitted,
+                ),
+      );
+    }
+    if (inUse) _exchanges._adopted.add(key);
+    return inUse;
+  }
+
+  Future<void> _restoreRejectedAuthentication(
+    OidcPwaHandoff handoff,
+    Map<String, dynamic>? auth,
+    _AuthenticationSnapshot previous,
+  ) async {
+    if (auth == null || _authenticationInUse(handoff, auth)) return;
+    final token = auth['AccessToken'];
+    if (token is! String || token.isEmpty) return;
+    final client = previous.client;
+    if (client != null &&
+        GetIt.instance.isRegistered<MediaServerClient>() &&
+        identical(client, GetIt.instance<MediaServerClient>()) &&
+        normalizeServerBaseUrl(client.baseUrl) == handoff.serverBaseUrl &&
+        client.accessToken == token) {
+      client.accessToken = previous.token;
+      client.userId = previous.userId;
+    }
+    if (!GetIt.instance.isRegistered<AuthenticationStore>()) {
+      return;
+    }
+    final store = GetIt.instance<AuthenticationStore>();
+    if (GetIt.instance.isRegistered<UserRepository>()) {
+      final users = GetIt.instance<UserRepository>();
+      final current = users.currentUser;
+      if (current is PrivateUser &&
+          current.accessToken == token &&
+          normalizeServerBaseUrl(
+                store.getServer(current.serverId)?.address ?? '',
+              ) ==
+              handoff.serverBaseUrl) {
+        users.setCurrentUser(previous.user);
+      }
+    }
+    final restorations = <Future<void>>[];
+    for (final before in previous.profiles) {
+      if (before.accessToken != token &&
+          store.getUser(before.serverId, before.id)?.accessToken == token &&
+          normalizeServerBaseUrl(
+                store.getServer(before.serverId)?.address ?? '',
+              ) ==
+              handoff.serverBaseUrl) {
+        restorations.add(store.putUserIfTokenMatches(before, token));
+      }
+    }
+    await Future.wait(restorations);
+  }
+
+  /// A cancelled screen can race the final exchange. Revoke any unused session
+  /// instead of leaving it live, but preserve credentials adopted by a profile.
+  Future<void> discardAuthentication(
+    OidcPwaHandoff handoff,
+    Map<String, dynamic> auth,
+  ) async {
+    if (isCompleting(handoff)) return;
+    acknowledge(handoff);
+    if (_authenticationInUse(handoff, auth)) return;
+    final token = auth['AccessToken'];
+    if (token is! String || token.isEmpty) return;
+    await _forgetSavedAuthentication(handoff, token);
+    try {
+      await _dio.post<Object?>(
+        '${handoff.serverBaseUrl}/Sessions/Logout',
+        options: _options
+          ..headers = {'Authorization': 'MediaBrowser Token="$token"'},
+      );
+    } catch (_) {
+      /* Best effort; matching local credentials were already removed. */
+    }
+  }
+
+  Future<void> _forgetSavedAuthentication(
+    OidcPwaHandoff handoff,
+    String token,
+  ) async {
+    if (!GetIt.instance.isRegistered<AuthenticationStore>()) return;
+    final store = GetIt.instance<AuthenticationStore>();
+    final serverIds = store
+        .getServers()
+        .where(
+          (server) =>
+              normalizeServerBaseUrl(server.address) == handoff.serverBaseUrl,
+        )
+        .map((server) => server.id)
+        .toSet();
+    // Conditional writes recheck the token inside the store's serialized queue
+    // so cleanup cannot remove credentials saved by a newer sign-in.
+    final removals = <Future<void>>[];
+    for (final serverId in serverIds) {
+      for (final user in store.getUsers(serverId)) {
+        if (user.accessToken == token) {
+          removals.add(
+            store.removeUserIfTokenMatches(serverId, user.id, token),
+          );
+        }
+      }
+    }
+    await Future.wait(removals);
+    if (GetIt.instance.isRegistered<UserRepository>()) {
+      final users = GetIt.instance<UserRepository>();
+      final current = users.currentUser;
+      if (current is PrivateUser &&
+          serverIds.contains(current.serverId) &&
+          current.accessToken == token) {
+        users.setCurrentUser(null);
+      }
+    }
+  }
+
+  Future<void> cancel(OidcPwaHandoff handoff) async {
+    if (isCompleting(handoff)) return;
+    if (_exchanges._adopted.contains(_key(handoff))) {
+      acknowledge(handoff);
+      return;
+    }
+    final stored = _pendingJson();
+    final exchange = _exchanges._entries[_key(handoff)];
+    final auth =
+        exchange?.auth ??
+        (stored != null && _matches(stored, handoff)
+            ? stored['auth'] as Map<String, dynamic>?
+            : null);
+    // A deferred import still owns its original snapshot. Restore it on
+    // cancellation/expiry too, without letting another callback interleave.
+    _exchanges._retired.add(_key(handoff));
+    if (auth != null &&
+        exchange != null &&
+        exchange.previous != null &&
+        !exchange.rollbackApplied) {
+      final owner = Object();
+      exchange.completionOwner = owner;
+      try {
+        await _restoreRejectedAuthentication(handoff, auth, exchange.previous!);
+        exchange.rollbackApplied = true;
+      } finally {
+        if (identical(exchange.completionOwner, owner)) {
+          exchange.completionOwner = null;
+        }
+      }
+    }
+    acknowledge(handoff);
+    // A saved profile can adopt credentials staged by an interrupted handoff.
+    // Clearing the old request must not log out that selected session, either
+    // directly or through the server's handoff cancellation endpoint.
+    if (auth != null && _authenticationInUse(handoff, auth)) return;
+    if (auth != null) await discardAuthentication(handoff, auth);
+    try {
+      await _dio.post<Object?>(
+        '${handoff.serverBaseUrl}/sso/OIDC/Pwa/Poll/${handoff.id}',
+        data: {'Secret': handoff.secret, 'Cancel': true},
+        options: _options,
+      );
+    } catch (_) {
+      /* The server expires abandoned attempts after five minutes. */
+    }
+  }
+
+  /// Retire the identity as well as removing its result. Stale widgets cannot
+  /// exchange it again, and acknowledging it cannot erase a newer request.
+  void acknowledge(OidcPwaHandoff handoff) {
+    if (isCompleting(handoff)) return;
+    _exchanges._retired.add(_key(handoff));
+    _exchanges._entries.remove(_key(handoff));
+    final stored = _pendingJson();
+    if (stored != null && _matches(stored, handoff)) _writePending(null);
+  }
+
+  void remember(OidcPwaHandoff? handoff) =>
+      _writePending(handoff == null ? null : jsonEncode(handoff.toJson()));
+
+  /// A successful alternative sign-in wins over an older browser attempt.
+  /// Retire it synchronously, including polls still in flight, before routing
+  /// away. A credential application already in progress keeps its lease.
+  void supersedePending() {
+    final pending = pendingHandoff();
+    final attempts = {
+      for (final entry in _exchanges._entries.values)
+        _key(entry.handoff): entry.handoff,
+    };
+    if (pending != null) {
+      attempts[_key(pending)] = pending;
+    }
+    _exchanges._retired.addAll(attempts.keys);
+    for (final attempt in attempts.values) {
+      unawaited(cancel(attempt));
+    }
+    _writePending(null);
+  }
+
+  /// Read a pending attempt without requiring provider discovery, so startup
+  /// can resume the requested sign-in before restoring a previous account.
+  OidcPwaHandoff? pendingHandoff() {
+    _pruneExchanges();
+    try {
+      final raw = _readPending();
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final handoff = OidcPwaHandoff(
+        serverBaseUrl: data['server'] as String,
+        providerId: data['provider'] as String,
+        id: data['id'] as String,
+        secret: data['secret'] as String,
+        browserUri: Uri.parse(data['browserUri'] as String),
+        expiresAt: DateTime.parse(data['expiresAt'] as String),
+      );
+      if (!_validToken(handoff.id) || !_validToken(handoff.secret)) {
+        remember(null);
+        return null;
+      }
+      if (isRetired(handoff)) {
+        remember(null);
+        return null;
+      }
+      final auth = data['auth'];
+      if (auth is Map<String, dynamic> && _authenticationInUse(handoff, auth)) {
+        acknowledge(handoff);
+        return null;
+      }
+      if (handoff.expired) {
+        // cancel captures persisted credentials before acknowledgement clears
+        // them, even after a cold start with an empty exchange store.
+        unawaited(cancel(handoff));
+        return null;
+      }
+      return handoff;
+    } catch (_) {
+      remember(null);
+      return null;
+    }
+  }
+
+  OidcPwaHandoff? restore(String baseUrl, List<OidcProvider> providers) {
+    final handoff = pendingHandoff();
+    if (handoff == null ||
+        handoff.serverBaseUrl != normalizeServerBaseUrl(baseUrl) ||
+        !providers.any(
+          (p) => p.id == handoff.providerId && p.supportsPwaHandoff,
+        )) {
+      return null;
+    }
+    return handoff;
+  }
+
+  static bool _validToken(String token) =>
+      RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token);
+  static Options get _options => Options(
+    responseType: ResponseType.json,
+    sendTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 10),
+    followRedirects: false,
+  );
+}

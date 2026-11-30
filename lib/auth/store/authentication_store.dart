@@ -132,7 +132,9 @@ class AuthenticationStore {
     final serverData = Map<String, dynamic>.from(raw as Map);
 
     final usersRaw = serverData['users'];
-    final users = usersRaw is Map ? Map<String, dynamic>.from(usersRaw) : <String, dynamic>{};
+    final users = usersRaw is Map
+        ? Map<String, dynamic>.from(usersRaw)
+        : <String, dynamic>{};
     return users.entries.map((entry) {
       return PrivateUser.fromJson(
         entry.key,
@@ -148,7 +150,9 @@ class AuthenticationStore {
     final serverData = Map<String, dynamic>.from(raw as Map);
 
     final usersRaw = serverData['users'];
-    final users = usersRaw is Map ? Map<String, dynamic>.from(usersRaw) : <String, dynamic>{};
+    final users = usersRaw is Map
+        ? Map<String, dynamic>.from(usersRaw)
+        : <String, dynamic>{};
     final userRaw = users[userId];
     if (userRaw == null) return null;
     final userData = Map<String, dynamic>.from(userRaw as Map);
@@ -156,19 +160,85 @@ class AuthenticationStore {
     return PrivateUser.fromJson(userId, serverId, userData);
   }
 
-  Future<void> putUser(PrivateUser user) => _update((servers) {
+  Future<void> putUser(PrivateUser user) => _putUser(user);
+
+  Future<void> putUserIfTokenMatches(PrivateUser user, String expectedToken) =>
+      _putUser(user, expectedToken: expectedToken);
+
+  Future<void> _putUser(PrivateUser user, {String? expectedToken}) => _update((
+    servers,
+  ) {
     final serverData = Map<String, dynamic>.from(
       servers[user.serverId] as Map? ?? {},
     );
     final users = Map<String, dynamic>.from(serverData['users'] as Map? ?? {});
 
-    users[user.id] = user.toJson();
+    final previous = users[user.id];
+    if (expectedToken != null &&
+        (previous is! Map || previous['accessToken'] != expectedToken)) {
+      return false;
+    }
+    users[user.id] = {
+      ...user.toJson(),
+      if (previous is Map &&
+          previous['accessToken'] == user.accessToken &&
+          previous['sessionCommitted'] == true)
+        'sessionCommitted': true,
+    };
     serverData['users'] = users;
     servers[user.serverId] = serverData;
     return true;
   });
 
-  Future<void> removeUser(String serverId, String userId) {
+  /// Persist ownership inside the same serialized update as its token check.
+  Future<bool> markSessionCommitted(
+    String serverId,
+    String userId,
+    String token,
+  ) async {
+    var marked = false;
+    await _update((servers) {
+      final raw = servers[serverId];
+      if (raw is! Map || token.isEmpty) return false;
+      final serverData = Map<String, dynamic>.from(raw);
+      final users = Map<String, dynamic>.from(
+        serverData['users'] as Map? ?? {},
+      );
+      final record = users[userId];
+      if (record is! Map) return false;
+      final user = PrivateUser.fromJson(
+        userId,
+        serverId,
+        Map<String, dynamic>.from(record),
+      );
+      if (user.accessToken.isNotEmpty && user.accessToken != token) {
+        return false;
+      }
+      users[userId] = user
+          .copyWith(accessToken: token, sessionCommitted: true)
+          .toJson();
+      serverData['users'] = users;
+      servers[serverId] = serverData;
+      marked = true;
+      return true;
+    });
+    return marked;
+  }
+
+  Future<void> removeUser(String serverId, String userId) =>
+      _removeUser(serverId, userId);
+
+  Future<void> removeUserIfTokenMatches(
+    String serverId,
+    String userId,
+    String token,
+  ) => _removeUser(serverId, userId, expectedToken: token);
+
+  Future<void> _removeUser(
+    String serverId,
+    String userId, {
+    String? expectedToken,
+  }) {
     String? removedAccount;
     return _update(
       (servers) {
@@ -179,6 +249,11 @@ class AuthenticationStore {
         final users = Map<String, dynamic>.from(
           mutableServerData['users'] as Map? ?? {},
         );
+        final previous = users[userId];
+        if (expectedToken != null &&
+            (previous is! Map || previous['accessToken'] != expectedToken)) {
+          return false;
+        }
         final removed = users.remove(userId);
         mutableServerData['users'] = users;
         // A Silo account's tokens go with its last user on this server, so a

@@ -37,6 +37,24 @@ class _OidcAdapter implements HttpClientAdapter {
 
 void main() {
   group('parseOidcProviders', () {
+    test(
+      'uses an explicit handoff capability and keeps old servers compatible',
+      () {
+        final providers = parseOidcProviders([
+          {'ProviderId': 'google', 'PwaHandoff': true, 'PwaHandoffVersion': 2},
+          {'ProviderId': 'work', 'pwaHandoff': true, 'pwaHandoffVersion': 2},
+          {'ProviderId': 'old', 'PwaHandoff': true, 'PwaHandoffVersion': 1},
+          {'ProviderId': 'invalid', 'PwaHandoff': 'true'},
+        ], serverBaseUrl: 'https://media.example.com');
+        expect(providers.map((p) => p.supportsPwaHandoff), [
+          true,
+          true,
+          false,
+          false,
+        ]);
+      },
+    );
+
     test('uses the configured server instead of an advertised start URL', () {
       final providers = parseOidcProviders([
         {

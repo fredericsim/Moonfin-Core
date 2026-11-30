@@ -21,6 +21,7 @@ import '../../../auth/repositories/auth_repository.dart';
 import '../../../auth/repositories/server_repository.dart';
 import '../../../auth/repositories/server_user_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../auth/store/authentication_store.dart';
 import '../../../auth/store/client_certificate_store.dart';
 import '../../../data/offline/connectivity_aware_media_server_client.dart';
@@ -48,7 +49,6 @@ final _kAccent = AppColorScheme.accent;
 /// Asks for the PIN after a sign in when the user set one. A sign in that
 /// proved who this is clears a forgotten PIN instead of asking for it again,
 /// otherwise Forgot PIN would lead right back to the same prompt.
-@visibleForTesting
 Future<bool> passesPinCheckAfterSignIn({
   required PinCodeUtil pinUtil,
   required bool forgotPin,
@@ -102,6 +102,7 @@ String quickConnectDisplayUri(String uri) => uri
     .replaceFirst(RegExp(r'/$'), '');
 
 class LoginScreen extends StatefulWidget {
+  final OidcPwaHandoffService? handoffService;
   final String serverId;
   final String? prefillUsername;
   final bool hasPassword;
@@ -121,6 +122,7 @@ class LoginScreen extends StatefulWidget {
     this.hasPassword = true,
     this.backToServerList = false,
     this.resetPin = false,
+    this.handoffService,
   });
 
   @override
@@ -135,6 +137,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _sessionRepo = GetIt.instance<SessionRepository>();
   final _clientFactory = GetIt.instance<MediaServerClientFactory>();
   final _userPreferences = GetIt.instance<UserPreferences>();
+  late final _oidcHandoff =
+      widget.handoffService ??
+      OidcPwaHandoffService(deviceInfo: _clientFactory.deviceInfo);
 
   final _usernameFocus = FocusNode();
   final _passwordFocus = FocusNode();
@@ -232,9 +237,9 @@ class _LoginScreenState extends State<LoginScreen> {
   /// Names that signed in on this server before, freshest first, offered as
   /// keyboard chips so a returning user never types theirs again.
   void _loadRecentUsernames() {
-    final users = GetIt.instance<AuthenticationStore>()
-        .getUsers(widget.serverId)
-      ..sort((a, b) => b.lastUsed.compareTo(a.lastUsed));
+    final users = GetIt.instance<AuthenticationStore>().getUsers(
+      widget.serverId,
+    )..sort((a, b) => b.lastUsed.compareTo(a.lastUsed));
     _recentUsernames = [for (final user in users) user.name];
   }
 
@@ -483,7 +488,9 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       await _completeSignIn(result, username: '', password: '');
     } catch (_) {
-      if (mounted) _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+      if (mounted) {
+        _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+      }
     }
   }
 
@@ -590,7 +597,8 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _errorMessage = siloFailure.message(l10n));
         return;
       }
-      final isQcDisabled = status == 401 ||
+      final isQcDisabled =
+          status == 401 ||
           detail.toLowerCase().contains('disabled') ||
           detail.toLowerCase().contains('quickconnect is disabled') ||
           detail.toLowerCase().contains('quick connect is disabled');
@@ -599,11 +607,11 @@ class _LoginScreenState extends State<LoginScreen> {
         _errorMessage = isQcDisabled
             ? 'QuickConnect is disabled'
             : (status == null
-                ? l10n.quickConnectUnavailableWithStatus(e.type.name, detail)
-                : l10n.quickConnectUnavailableWithStatus(
-                    '$status, ${e.type.name}',
-                    detail,
-                  ));
+                  ? l10n.quickConnectUnavailableWithStatus(e.type.name, detail)
+                  : l10n.quickConnectUnavailableWithStatus(
+                      '$status, ${e.type.name}',
+                      detail,
+                    ));
       });
 
       if (isQcDisabled && isInitial) {
@@ -651,8 +659,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final authenticated = result['Authenticated'] as bool? ?? false;
     if (authenticated) {
-      _stopQuickConnect();
-      await _signInWithQuickConnect(client, secret);
+      await _completeApprovedQuickConnect(generation, client, secret);
       return;
     }
 
@@ -676,53 +683,150 @@ class _LoginScreenState extends State<LoginScreen> {
     _scheduleQuickConnectPoll(generation, result);
   }
 
+  Future<void> _completeApprovedQuickConnect(
+    int generation,
+    MediaServerClient client,
+    String secret,
+  ) async {
+    if (generation != _quickConnectGeneration || !mounted) return;
+    if (_isLoading) {
+      // Silo's approving poll consumes the server-side code and caches tokens
+      // in this client. Retry only local completion with the original secret.
+      _quickConnectTimer?.cancel();
+      _quickConnectTimer = Timer(
+        const Duration(seconds: 5),
+        () => _completeApprovedQuickConnect(generation, client, secret),
+      );
+      return;
+    }
+    _stopQuickConnect();
+    await _signInWithQuickConnect(client, secret);
+  }
+
+  Future<bool> _signInWithOidcHandoff(Map<String, dynamic> result) async {
+    final client = _client;
+    final server = _server;
+    if (client == null || server == null || _isLoading) return false;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final credentials = parseOidcHandoffCredentials(result);
+      final passed = await _passesPinCheck(
+        credentials.userId,
+        canResetPin: true,
+        accessToken: credentials.accessToken,
+      );
+      if (!mounted) return false;
+      if (!passed) {
+        _oidcHandoff.rejectCompletion(result);
+        _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+        return true;
+      }
+      final authResult = await _authRepo.authenticateWith(
+        client: client,
+        serverId: server.id,
+        request: () async => result,
+      );
+      if (!mounted) return false;
+      if (authResult is! Authenticated) {
+        _oidcHandoff.rejectCompletion(result);
+        _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+        return true;
+      }
+      final switched = await _sessionRepo.switchCurrentSession(
+        serverId: authResult.serverId,
+        userId: authResult.userId,
+      );
+      if (switched) {
+        if (mounted) context.go(Destinations.home);
+        return true;
+      }
+      if (!mounted) return false;
+      _oidcHandoff.rejectCompletion(result);
+      _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+    } catch (_) {
+      if (!mounted) return false;
+      _oidcHandoff.rejectCompletion(result);
+      _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+    return true;
+  }
+
   Future<void> _signInWithQuickConnect(
     MediaServerClient client,
     String secret,
   ) async {
-    final authResult = await _authRepo.authenticateWithQuickConnect(
-      client: client,
-      serverId: _server!.id,
-      secret: secret,
-    );
-    if (!mounted) return;
-    if (authResult case SiloChooseProfile(:final serverId)) {
-      _openProfileChoice(serverId);
-      return;
-    }
-    if (authResult is! Authenticated) {
-      final l10n = AppLocalizations.of(context);
-      setState(() {
-        _quickConnectEnded = true;
-        _errorMessage = switch (authResult) {
-          SignInForbidden() => l10n.loginForbidden,
-          SiloCodeSignInPasswordChangeRequired() =>
-            l10n.siloCodeSignInPasswordChangeRequired,
-          ServerUnavailable() => l10n.serverUnavailable,
-          SiloRequestRefused(:final failure) => failure.message(l10n),
-          ApiClientError(:final error) => error,
-          _ => l10n.loginFailed,
-        };
-      });
-      return;
-    }
-    await _sessionRepo.switchCurrentSession(
-      serverId: authResult.serverId,
-      userId: authResult.userId,
-    );
-    if (mounted) {
-      if (!await _passesPinCheck(authResult.userId, canResetPin: true)) {
-        if (mounted && _pinResetRefused) {
-          _finishLoginWithError(AppLocalizations.of(context).pinResetFailed);
-          return;
-        }
-        // A failed PIN goes back to sign in, where another account or
-        // method can be tried.
-        if (mounted) context.go('${Destinations.login}?serverId=${_server!.id}');
+    if (_isLoading || !mounted) return;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final authResult = await _authRepo.authenticateWithQuickConnect(
+        client: client,
+        serverId: _server!.id,
+        secret: secret,
+      );
+      if (!mounted) return;
+      if (authResult case SiloChooseProfile(:final serverId)) {
+        _openProfileChoice(serverId);
         return;
       }
+      if (authResult is! Authenticated) {
+        final l10n = AppLocalizations.of(context);
+        setState(() {
+          _quickConnectEnded = true;
+          _errorMessage = switch (authResult) {
+            SignInForbidden() => l10n.loginForbidden,
+            SiloCodeSignInPasswordChangeRequired() =>
+              l10n.siloCodeSignInPasswordChangeRequired,
+            ServerUnavailable() => l10n.serverUnavailable,
+            SiloRequestRefused(:final failure) => failure.message(l10n),
+            ApiClientError(:final error) => error,
+            _ => l10n.loginFailed,
+          };
+        });
+        return;
+      }
+      final switched = await _sessionRepo.switchCurrentSession(
+        serverId: authResult.serverId,
+        userId: authResult.userId,
+      );
+      if (!mounted) return;
+      if (!switched) {
+        _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+        return;
+      }
+      if (mounted) {
+        if (!await _passesPinCheck(authResult.userId, canResetPin: true)) {
+          if (mounted && _pinResetRefused) {
+            _finishLoginWithError(AppLocalizations.of(context).pinResetFailed);
+            return;
+          }
+          // A failed PIN goes back to sign in, where another account or
+          // method can be tried.
+          if (mounted) {
+            context.go('${Destinations.login}?serverId=${_server!.id}');
+          }
+          return;
+        }
 
-      if (mounted) context.go(Destinations.home);
+        if (mounted) {
+          _oidcHandoff.supersedePending();
+          context.go(Destinations.home);
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _quickConnectEnded = true);
+        _finishLoginWithError(AppLocalizations.of(context).loginFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -793,9 +897,8 @@ class _LoginScreenState extends State<LoginScreen> {
       _clientCertificateRequired = true;
       _errorMessage = expired
           ? l10n.clientCertExpired(
-              MaterialLocalizations.of(
-                context,
-              ).formatMediumDate(stored.notAfter.toLocal()),
+              MaterialLocalizations.of(context)
+                  .formatMediumDate(stored.notAfter.toLocal()),
             )
           : l10n.clientCertRequired;
     });
@@ -863,6 +966,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<bool> _passesPinCheck(
     String userId, {
     required bool canResetPin,
+    String? accessToken,
   }) async {
     final serverId = _server?.id;
     final guard = PinGuard.forAccount(
@@ -870,13 +974,15 @@ class _LoginScreenState extends State<LoginScreen> {
       service: GetIt.instance<ServerPinService>(),
       userId: userId,
       server: _server,
-      accessToken: serverId == null
-          ? null
-          : GetIt.instance<ServerUserRepository>()
-                .getStoredServerUsers(serverId)
-                .where((stored) => stored.id == userId)
-                .map((stored) => stored.accessToken)
-                .firstOrNull,
+      accessToken:
+          accessToken ??
+          (serverId == null
+              ? null
+              : GetIt.instance<ServerUserRepository>()
+                    .getStoredServerUsers(serverId)
+                    .where((stored) => stored.id == userId)
+                    .map((stored) => stored.accessToken)
+                    .firstOrNull),
     );
     _pinResetRefused = false;
     // A device that has not seen this user's PIN learns of it here.
@@ -904,6 +1010,7 @@ class _LoginScreenState extends State<LoginScreen> {
   /// signed in: its profiles are stored as the server's users, so the
   /// server's user grid is the "who's watching" picker.
   void _openProfileChoice(String serverId) {
+    _oidcHandoff.supersedePending();
     setState(() => _isLoading = false);
     context.go('${Destinations.server}?serverId=$serverId');
   }
@@ -1013,7 +1120,10 @@ class _LoginScreenState extends State<LoginScreen> {
             return;
           }
 
-          if (mounted) context.go(Destinations.home);
+          if (mounted) {
+            _oidcHandoff.supersedePending();
+            context.go(Destinations.home);
+          }
           return;
         }
         _finishLoginWithError(l10n.loginFailed);
@@ -1079,19 +1189,21 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               Text(
                 l10n.signIn,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
               Text(
                 l10n.connectingToServer(_server!.name),
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: _loginForeground(0.5)),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: _loginForeground(0.5)),
               ),
               const SizedBox(height: 24),
-              OidcSignInButtons(server: _server!),
+              OidcSignInButtons(
+                server: _server!,
+                onAuthenticated: _signInWithOidcHandoff,
+                handoffService: _oidcHandoff,
+              ),
               if (_supportsQuickConnect) ...[
                 _buildToggleRow(),
                 const SizedBox(height: 24),
@@ -1344,9 +1456,8 @@ class _LoginScreenState extends State<LoginScreen> {
             tappable
                 ? l10n.quickConnectTapOrScanHint
                 : l10n.quickConnectScanHint,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: _loginForeground(0.5)),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: _loginForeground(0.5)),
             textAlign: TextAlign.center,
           ),
         ),
@@ -1409,9 +1520,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 ? l10n.siloCodeSignInOpened
                 : l10n.waitingForAuthorization,
             textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: _loginForeground(0.5)),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: _loginForeground(0.5)),
           ),
         ] else ...[
           if (_errorMessage == null) const CircularProgressIndicator(),
@@ -1492,9 +1602,8 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 8),
           Text(
             l10n.absApiKeyHint,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: _loginForeground(0.6)),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: _loginForeground(0.6)),
           ),
         ],
         if (_errorMessage != null) ...[

@@ -77,6 +77,7 @@ import '../models/server.dart';
 import '../models/user.dart';
 import 'server_repository.dart';
 import 'user_repository.dart';
+import '../../util/server_url.dart';
 import '../../watch_party/silo_watch_party_manager.dart';
 
 enum SessionState { ready, restoring, switching }
@@ -131,6 +132,7 @@ class SessionRepository {
 
   String? _activeServerId;
   String? _activeUserId;
+  ({String serverBaseUrl, String accessToken})? _committedAuthentication;
   SessionState _state = SessionState.ready;
   int _accountSelectionGeneration = 0;
   int _accountChangesInProgress = 0;
@@ -146,7 +148,7 @@ class SessionRepository {
   double _lastUnmutedVolume = 100;
   Future<void> _remoteVolumeFlight = Future.value();
   int _remoteVolumeGeneration = 0;
-  bool _hasCheckedWriteAccess = false;
+  bool hasCheckedWriteAccess = false;
 
   static const Duration _socketIdleGrace = Duration(seconds: 60);
   Timer? _socketIdleTimer;
@@ -177,6 +179,11 @@ class SessionRepository {
 
   String? get activeServerId => _activeServerId;
   String? get activeUserId => _activeUserId;
+
+  /// The credentials of the last completed switch, independent of mutations
+  /// made to a cached client while another sign-in is still being attempted.
+  ({String serverBaseUrl, String accessToken})? get committedAuthentication =>
+      _committedAuthentication;
 
   /// Changes when the current account starts changing. No selection is stable
   /// while a switch or sign-out is in progress.
@@ -213,9 +220,6 @@ class SessionRepository {
 
   SessionState get state => _state;
   Stream<SessionState> get stateStream => _stateController.stream;
-
-  bool get hasCheckedWriteAccess => _hasCheckedWriteAccess;
-  set hasCheckedWriteAccess(bool value) => _hasCheckedWriteAccess = value;
 
   Future<bool> restoreSession() async {
     _setState(SessionState.restoring);
@@ -480,6 +484,18 @@ class SessionRepository {
       unawaited(postLoginSyncFuture);
     }
 
+    if (selectionGeneration != _accountSelectionGeneration) return false;
+    final committedToken = user.accessToken.isNotEmpty ? user.accessToken : accessToken;
+    if (server.serverType == ServerType.jellyfin &&
+        !await _authStore.markSessionCommitted(serverId, userId, committedToken)) {
+      _setState(SessionState.ready);
+      return false;
+    }
+    if (selectionGeneration != _accountSelectionGeneration) return false;
+    _committedAuthentication = (
+      serverBaseUrl: normalizeServerBaseUrl(server.address),
+      accessToken: committedToken,
+    );
     _setState(SessionState.ready);
 
     return true;
@@ -975,7 +991,8 @@ class SessionRepository {
 
     _activeServerId = null;
     _activeUserId = null;
-    _hasCheckedWriteAccess = false;
+    _committedAuthentication = null;
+    hasCheckedWriteAccess = false;
     _userRepository.setCurrentUser(null);
     _refreshCarBrowseTree(signedIn: false);
     _setState(SessionState.ready);

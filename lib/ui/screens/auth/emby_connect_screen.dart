@@ -5,6 +5,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../auth/repositories/emby_connect_repository.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../data/services/emby_connect_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
@@ -122,6 +123,7 @@ class _EmbyConnectScreenState extends State<EmbyConnectScreen> {
     if (!mounted) return;
 
     if (result.isSuccess && result.success != null) {
+      OidcPwaHandoffService().supersedePending();
       if (result.success!.switched) {
         context.go(Destinations.home);
       } else {

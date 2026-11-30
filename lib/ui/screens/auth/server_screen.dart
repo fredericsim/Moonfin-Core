@@ -12,6 +12,7 @@ import '../../../auth/repositories/plex_repository.dart';
 import '../../../auth/repositories/server_repository.dart';
 import '../../../auth/repositories/server_user_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
+import '../../../auth/services/oidc_pwa_handoff_service.dart';
 import '../../../auth/services/silo_household.dart';
 import '../../../auth/store/authentication_preferences.dart';
 import '../../../data/services/media_server_client_factory.dart';
@@ -24,11 +25,13 @@ import '../../widgets/login_scaffold.dart';
 import '../../widgets/oidc_sign_in_buttons.dart';
 import '../../widgets/pin_entry_dialog.dart';
 import '../../widgets/profile_carousel.dart';
+import 'login_screen.dart' show passesPinCheckAfterSignIn;
 import 'silo_profile_unlock.dart';
 
 class ServerScreen extends StatefulWidget {
   final String serverId;
-  const ServerScreen({super.key, required this.serverId});
+  final OidcPwaHandoffService? handoffService;
+  const ServerScreen({super.key, required this.serverId, this.handoffService});
 
   @override
   State<ServerScreen> createState() => _ServerScreenState();
@@ -41,6 +44,9 @@ class _ServerScreenState extends State<ServerScreen> {
   final _sessionRepo = GetIt.instance<SessionRepository>();
   final _plexRepo = GetIt.instance<PlexRepository>();
   final _clientFactory = GetIt.instance<MediaServerClientFactory>();
+  late final _oidcHandoff =
+      widget.handoffService ??
+      OidcPwaHandoffService(deviceInfo: _clientFactory.deviceInfo);
 
   Server? _server;
   List<_MergedUser> _users = [];
@@ -223,6 +229,7 @@ class _ServerScreenState extends State<ServerScreen> {
         () => _trySwitchSession(server.id, user.id),
       );
       if (success && mounted) {
+        _oidcHandoff.supersedePending();
         context.go(Destinations.home);
         return;
       }
@@ -249,6 +256,7 @@ class _ServerScreenState extends State<ServerScreen> {
           ),
         );
         if (switched && mounted) {
+          _oidcHandoff.supersedePending();
           context.go(Destinations.home);
           return;
         }
@@ -297,6 +305,7 @@ class _ServerScreenState extends State<ServerScreen> {
             plexToken: plexToken!,
           );
       if (signedIn && mounted) {
+        _oidcHandoff.supersedePending();
         context.go(Destinations.home);
         return;
       }
@@ -335,6 +344,99 @@ class _ServerScreenState extends State<ServerScreen> {
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  Widget _buildOidcSignInButtons(Server server) => OidcSignInButtons(
+    server: server,
+    handoffService: _oidcHandoff,
+    onAuthenticated: _signInWithOidcHandoff,
+  );
+
+  Future<bool> _signInWithOidcHandoff(Map<String, dynamic> result) async {
+    final server = _server;
+    if (server == null || _handlingUserTap) return false;
+    _handlingUserTap = true;
+    setState(() => _errorMessage = null);
+    try {
+      return await _whileSigningIn(() async {
+        final credentials = parseOidcHandoffCredentials(result);
+        final guard = PinGuard.forAccount(
+          store: GetIt.instance<PreferenceStore>(),
+          service: GetIt.instance<ServerPinService>(),
+          userId: credentials.userId,
+          server: server,
+          accessToken: credentials.accessToken,
+        );
+        await guard.refresh();
+        if (!mounted) return false;
+        var resetRefused = false;
+        final passed = await passesPinCheckAfterSignIn(
+          pinUtil: guard.pin,
+          forgotPin: false,
+          canResetPin: true,
+          resetPin: () async {
+            final cleared = await guard.resetForgotten(credentials.userId);
+            resetRefused = !cleared;
+            return cleared;
+          },
+          askForPin: (onForgotPin) => PinEntryDialog.show(
+            context,
+            mode: PinEntryMode.verify,
+            onVerifyAsync: guard.verify,
+            onForgotPin: onForgotPin,
+          ),
+        );
+        if (!mounted) return false;
+        if (!passed) {
+          _oidcHandoff.rejectCompletion(result);
+          setState(
+            () => _errorMessage = resetRefused
+                ? AppLocalizations.of(context).pinResetFailed
+                : AppLocalizations.of(context).loginFailed,
+          );
+          return true;
+        }
+        final client = _clientFactory.getClient(
+          serverId: server.id,
+          serverType: server.serverType,
+          baseUrl: server.address,
+        );
+        final auth = await _authRepo.authenticateWith(
+          client: client,
+          serverId: server.id,
+          request: () async => result,
+        );
+        if (!mounted) return false;
+        if (auth is! Authenticated) {
+          _oidcHandoff.rejectCompletion(result);
+          setState(
+            () => _errorMessage = AppLocalizations.of(context).loginFailed,
+          );
+          return true;
+        }
+        final switched = await _sessionRepo.switchCurrentSession(
+          serverId: auth.serverId,
+          userId: auth.userId,
+        );
+        if (switched) {
+          if (mounted) context.go(Destinations.home);
+          return true;
+        }
+        if (!mounted) return false;
+        _oidcHandoff.rejectCompletion(result);
+        setState(
+          () => _errorMessage = AppLocalizations.of(context).loginFailed,
+        );
+        return true;
+      });
+    } catch (_) {
+      if (!mounted) return false;
+      _oidcHandoff.rejectCompletion(result);
+      setState(() => _errorMessage = AppLocalizations.of(context).loginFailed);
+      return true;
+    } finally {
+      _handlingUserTap = false;
     }
   }
 
@@ -388,16 +490,19 @@ class _ServerScreenState extends State<ServerScreen> {
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w500,
-                          color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+                          color: AppColorScheme.onSurface.withValues(
+                            alpha: 0.7,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 32),
-                      OidcSignInButtons(server: server),
+                      _buildOidcSignInButtons(server),
                       ProfileCarousel(
                         entries: entries,
                         selected: _selected,
                         focusNode: _carouselFocus,
-                        onSelected: (index) => setState(() => _selected = index),
+                        onSelected: (index) =>
+                            setState(() => _selected = index),
                         onActivate: (index) => _onUserTap(_users[index]),
                         subtitle: _users.isEmpty
                             ? null
@@ -455,7 +560,9 @@ class _ServerScreenState extends State<ServerScreen> {
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w500,
-                          color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+                          color: AppColorScheme.onSurface.withValues(
+                            alpha: 0.7,
+                          ),
                         ),
                       ),
                       if (user != null) ...[
@@ -475,13 +582,15 @@ class _ServerScreenState extends State<ServerScreen> {
                       ProfileStrip(
                         entries: entries,
                         selected: _selected,
-                        onSelected: (index) => setState(() => _selected = index),
-                        onAdd: () =>
-                            context.go('${Destinations.login}?serverId=${server.id}'),
+                        onSelected: (index) =>
+                            setState(() => _selected = index),
+                        onAdd: () => context.go(
+                          '${Destinations.login}?serverId=${server.id}',
+                        ),
                         addLabel: l10n.addUser,
                       ),
                       const SizedBox(height: 20),
-                      OidcSignInButtons(server: server),
+                      _buildOidcSignInButtons(server),
                       ..._buildNotices(server),
                     ],
                   ),
@@ -497,7 +606,9 @@ class _ServerScreenState extends State<ServerScreen> {
             TextButton(
               onPressed: () => context.go(Destinations.serverSelect),
               style: TextButton.styleFrom(
-                foregroundColor: AppColorScheme.onSurface.withValues(alpha: 0.78),
+                foregroundColor: AppColorScheme.onSurface.withValues(
+                  alpha: 0.78,
+                ),
                 minimumSize: const Size(0, 44),
               ),
               child: Text(l10n.selectServer),
@@ -547,9 +658,8 @@ class _ServerScreenState extends State<ServerScreen> {
         const SizedBox(height: 20),
         Text(
           disclaimer,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Colors.white.withValues(alpha: 0.7),
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Colors.white.withValues(alpha: 0.7)),
           textAlign: TextAlign.center,
         ),
       ],
@@ -566,9 +676,8 @@ class _ServerScreenState extends State<ServerScreen> {
             const SizedBox(width: 10),
             Text(
               l10n.signingIn,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Colors.white.withValues(alpha: 0.7),
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: Colors.white.withValues(alpha: 0.7)),
             ),
           ],
         ),
@@ -600,10 +709,8 @@ class _ServerScreenState extends State<ServerScreen> {
             EdgeInsets.symmetric(horizontal: 20),
           ),
           textStyle: WidgetStatePropertyAll(
-            Theme.of(context).textTheme.labelLarge?.copyWith(
-              fontSize: 15,
-              fontWeight: FontWeight.w500,
-            ),
+            Theme.of(context).textTheme.labelLarge
+                ?.copyWith(fontSize: 15, fontWeight: FontWeight.w500),
           ),
         ),
       ),
