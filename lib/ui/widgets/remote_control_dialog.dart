@@ -309,13 +309,14 @@ class _RemoteControlSheetState extends State<_RemoteControlSheet>
         strictSessions = await _sessionApi.getSessions(
           controllableByUserId: client.userId,
         );
-      } catch (_) {}
+      } catch (_) {
+        // Some servers don't implement the controllable-user filter. Try
+        // the unfiltered endpoint, but surface a failure there to the viewer.
+      }
 
       List<Map<String, dynamic>> fallbackSessions = const [];
       if (strictSessions.isEmpty) {
-        try {
-          fallbackSessions = await _sessionApi.getSessions();
-        } catch (_) {}
+        fallbackSessions = await _sessionApi.getSessions();
       }
 
       final sessions = _mergeUniqueSessions([
@@ -413,8 +414,11 @@ class _RemoteControlSheetState extends State<_RemoteControlSheet>
 
   bool _isPotentiallyControllable(Map<String, dynamic> session) {
     final supportsRemote = session['SupportsRemoteControl'];
-    if (supportsRemote is bool && supportsRemote) {
-      return true;
+    if (supportsRemote is bool) {
+      // Capabilities can survive after a receiver disconnects. An explicit
+      // false from the server wins over those advertised commands; otherwise
+      // the fallback list offers buttons whose POSTs succeed without delivery.
+      return supportsRemote;
     }
 
     final supportsMedia = session['SupportsMediaControl'];

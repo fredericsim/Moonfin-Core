@@ -31,7 +31,9 @@ class JellyfinMediaServerClient extends MediaServerClient {
   final Dio _dio;
 
   @override
-  final DeviceInfo deviceInfo;
+  // Browser sessions restore/adopt their saved device identities. The request
+  // interceptor reads the current identity per call.
+  DeviceInfo deviceInfo;
 
   /// [interceptors] run after the client's own, so a test or a diagnostics
   /// harness sees each request as sent, auth header included.

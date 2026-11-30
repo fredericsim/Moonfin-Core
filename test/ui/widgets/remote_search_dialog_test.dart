@@ -12,11 +12,14 @@ import 'package:server_core/server_core.dart';
 
 class _Api extends Fake implements SessionApi {
   List<Map<String, dynamic>> sessions = [];
+  List<Map<String, dynamic>>? filteredSessions;
   final commands = <(String, String)>[];
   final volumeArguments = <String?>[];
   Completer<void>? barrier;
   Completer<void>? sessionsBarrier;
   int sessionFetches = 0;
+  bool failFilteredSessions = false;
+  bool failAllSessions = false;
   final playCommands = <String>[];
   @override
   Future<void> sendPlayStateCommand(
@@ -33,7 +36,13 @@ class _Api extends Fake implements SessionApi {
     int? activeWithinSeconds,
   }) async {
     sessionFetches++;
-    final snapshot = List<Map<String, dynamic>>.of(sessions);
+    if (failAllSessions ||
+        (failFilteredSessions && controllableByUserId != null)) {
+      throw StateError('Session discovery unavailable');
+    }
+    final snapshot = List<Map<String, dynamic>>.of(
+      controllableByUserId == null ? sessions : filteredSessions ?? sessions,
+    );
     await sessionsBarrier?.future;
     return snapshot;
   }
@@ -144,6 +153,71 @@ void main() {
     await tester.tap(find.text('Remote'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('session discovery failures show an error and can be retried', (
+    tester,
+  ) async {
+    api.failAllSessions = true;
+    await open(tester);
+    final l10n = AppLocalizations.of(tester.element(find.text('Remote')));
+    expect(find.text(l10n.remoteFailedToLoadSessions), findsOneWidget);
+    expect(find.text(l10n.remoteNoSessions), findsNothing);
+
+    api.failAllSessions = false;
+    api.sessions = [target('desktop')];
+    await tester.tap(find.text(l10n.retry));
+    await tester.pumpAndSettle();
+    expect(find.text('Moonfin for webOS · desktop'), findsOneWidget);
+    expect(find.text(l10n.remoteFailedToLoadSessions), findsNothing);
+    await disposeRemote(tester);
+  });
+
+  testWidgets('an unsupported session filter falls back to discovery', (
+    tester,
+  ) async {
+    api.failFilteredSessions = true;
+    api.sessions = [target('desktop')];
+    await open(tester);
+    expect(find.text('Moonfin for webOS · desktop'), findsOneWidget);
+    expect(api.sessionFetches, 2);
+    await disposeRemote(tester);
+  });
+
+  testWidgets('fallback playback does not offer a disconnected remote', (
+    tester,
+  ) async {
+    api.filteredSessions = [];
+    api.sessions = [
+      {
+        ...target('desktop', client: 'Moonfin for Web'),
+        'SupportsRemoteControl': false,
+        'SupportsMediaControl': true,
+        'NowPlayingItem': {'Name': 'Paused show', 'RunTimeTicks': 600000000},
+        'PlayState': {'PositionTicks': 100000000, 'IsPaused': true},
+      },
+    ];
+    await open(tester);
+    final l10n = AppLocalizations.of(tester.element(find.text('Remote')));
+    expect(api.sessionFetches, 2);
+    expect(find.text(l10n.remoteNoSessions), findsOneWidget);
+    expect(find.text('Paused show'), findsNothing);
+    expect(api.playCommands, isEmpty);
+
+    // Once the receiver reconnects, it can be selected and resumed normally.
+    api.sessions.first['SupportsRemoteControl'] = true;
+    api.filteredSessions = api.sessions;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paused show'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Stop'), 150);
+    final play = find.byIcon(Icons.play_arrow_rounded);
+    await tester.ensureVisible(play);
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    expect(api.playCommands, ['PlayPause']);
+    await disposeRemote(tester);
+  });
 
   for (final nested in [false, true]) {
     testWidgets('idle target can open search (nested capabilities: $nested)', (
