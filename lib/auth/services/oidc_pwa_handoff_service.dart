@@ -10,6 +10,7 @@ import '../../util/server_url.dart';
 import '../models/user.dart';
 import '../repositories/user_repository.dart';
 import '../repositories/session_repository.dart';
+import '../store/authentication_preferences.dart';
 import '../store/authentication_store.dart';
 import 'oidc_browser_navigation.dart';
 import 'oidc_provider_service.dart';
@@ -80,15 +81,11 @@ class _HandoffExchange {
 }
 
 class _AuthenticationSnapshot {
-  _AuthenticationSnapshot(OidcPwaHandoff handoff, Map<String, dynamic>? auth)
-    : client = GetIt.instance.isRegistered<MediaServerClient>()
-          ? GetIt.instance<MediaServerClient>()
-          : null,
-      user = GetIt.instance.isRegistered<UserRepository>()
-          ? GetIt.instance<UserRepository>().currentUser
-          : null {
-    token = client?.accessToken;
-    userId = client?.userId;
+  factory _AuthenticationSnapshot(
+    OidcPwaHandoff handoff,
+    Map<String, dynamic>? auth,
+  ) {
+    final profiles = <PrivateUser>[];
     final target = auth?['User'];
     final targetId =
         (target is Map ? target['Id'] : null)?.toString() ??
@@ -104,13 +101,74 @@ class _AuthenticationSnapshot {
         if (profile != null) profiles.add(profile);
       }
     }
+    final preferences = _authenticationPreferences;
+    return _AuthenticationSnapshot._(
+      profiles,
+      preferences == null
+          ? null
+          : (
+              serverId: preferences.savedLastServerId,
+              userId: preferences.savedLastUserId,
+            ),
+    );
   }
+
+  _AuthenticationSnapshot._(this.profiles, this.lastAccount)
+    : client = GetIt.instance.isRegistered<MediaServerClient>()
+          ? GetIt.instance<MediaServerClient>()
+          : null,
+      user = GetIt.instance.isRegistered<UserRepository>()
+          ? GetIt.instance<UserRepository>().currentUser
+          : null {
+    token = client?.accessToken;
+    userId = client?.userId;
+  }
+
+  factory _AuthenticationSnapshot.fromJson(Map<String, dynamic> json) {
+    final last = json['lastAccount'] as Map<String, dynamic>?;
+    return _AuthenticationSnapshot._(
+      [
+        for (final profile in json['profiles'] as List)
+          PrivateUser.fromJson(
+            profile['id'] as String,
+            profile['serverId'] as String,
+            profile['user'] as Map<String, dynamic>,
+          ),
+      ],
+      last == null
+          ? null
+          : (
+              serverId: last['serverId'] as String,
+              userId: last['userId'] as String,
+            ),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'profiles': [
+      for (final profile in profiles)
+        {
+          'id': profile.id,
+          'serverId': profile.serverId,
+          'user': profile.toJson(),
+        },
+    ],
+    if (lastAccount case final last?)
+      'lastAccount': {'serverId': last.serverId, 'userId': last.userId},
+  };
+
   final MediaServerClient? client;
   final User? user;
   late final String? token;
   late final String? userId;
-  final profiles = <PrivateUser>[];
+  final List<PrivateUser> profiles;
+  final ({String serverId, String userId})? lastAccount;
 }
+
+AuthenticationPreferences? get _authenticationPreferences =>
+    GetIt.instance.isRegistered<AuthenticationPreferences>()
+    ? GetIt.instance<AuthenticationPreferences>()
+    : null;
 
 /// A short-lived request secret stays in the PWA. Safari gets a separate,
 /// single-use launch nonce; the Jellyfin token never travels in a URL.
@@ -121,6 +179,7 @@ class OidcPwaHandoffService {
   final OidcPwaHandoffExchangeStore _exchanges;
   final String? Function() _readPending;
   final void Function(String?) _writePending;
+  Future<void> _backgroundCleanup = Future<void>.value();
 
   OidcPwaHandoffService({
     Dio? dio,
@@ -192,8 +251,7 @@ class OidcPwaHandoffService {
       if (!item.value.handoff.expired || item.value.completionOwner != null) {
         continue;
       }
-      _exchanges._retired.add(item.key);
-      unawaited(cancel(item.value.handoff));
+      _cancelInBackground(item.value.handoff);
     }
   }
 
@@ -209,17 +267,10 @@ class OidcPwaHandoffService {
     if (isRetired(handoff)) {
       return Future.value(null);
     }
-    final exchange = _exchanges._entries.putIfAbsent(
-      key,
-      () => _HandoffExchange(handoff),
-    );
-    final stored = _pendingJson();
-    if (exchange.auth == null &&
-        stored != null &&
-        _matches(stored, handoff) &&
-        !handoff.expired) {
-      exchange.auth = stored['auth'] as Map<String, dynamic>?;
-      exchange.approved = stored['approved'] == true;
+    final exchange = _exchangeFor(handoff);
+    if (isRetired(handoff)) {
+      unawaited(cancel(handoff));
+      return Future.value(null);
     }
     if (exchange.auth != null) return Future.value(exchange.auth);
     if (exchange.pending != null) return exchange.pending!;
@@ -244,6 +295,60 @@ class OidcPwaHandoffService {
         });
     exchange.pending = pending;
     return pending;
+  }
+
+  _HandoffExchange _exchangeFor(OidcPwaHandoff handoff) {
+    final exchange = _exchanges._entries.putIfAbsent(
+      _key(handoff),
+      () => _HandoffExchange(handoff),
+    );
+    final stored = _pendingJson();
+    if (stored != null && _matches(stored, handoff)) {
+      exchange.auth ??= stored['auth'] as Map<String, dynamic>?;
+      exchange.approved = stored['approved'] == true;
+      final rollback = stored['rollback'];
+      if (rollback is Map<String, dynamic>) {
+        exchange.previous ??= _AuthenticationSnapshot.fromJson(rollback);
+      }
+      if (stored['cancelled'] == true) {
+        _exchanges._retired.add(_key(handoff));
+      }
+    }
+    return exchange;
+  }
+
+  void _persistSnapshot(
+    OidcPwaHandoff handoff,
+    _AuthenticationSnapshot previous,
+  ) {
+    final stored = _pendingJson();
+    if (stored == null || !_matches(stored, handoff)) return;
+    final rollback = previous.toJson();
+    _writePending(jsonEncode({...stored, 'rollback': rollback}));
+    final saved = _pendingJson();
+    if (saved == null ||
+        !_matches(saved, handoff) ||
+        jsonEncode(saved['rollback']) != jsonEncode(rollback)) {
+      throw StateError('Cannot preserve credentials before handoff import');
+    }
+  }
+
+  void _markCancelled(OidcPwaHandoff handoff) {
+    _exchanges._retired.add(_key(handoff));
+    final stored = _pendingJson();
+    if (stored != null && _matches(stored, handoff)) {
+      _writePending(jsonEncode({...stored, 'cancelled': true}));
+    }
+  }
+
+  void _cancelInBackground(OidcPwaHandoff handoff) {
+    _backgroundCleanup = Future.wait<void>([
+      _backgroundCleanup,
+      cancel(handoff),
+    ]).then((_) {});
+    // Startup awaits the original future and handles failures before login.
+    // Other callers leave the journal intact for another cleanup attempt.
+    unawaited(_backgroundCleanup.catchError((Object _) {}));
   }
 
   /// Performs one network poll/exchange. Ownership and result retention are
@@ -314,6 +419,9 @@ class OidcPwaHandoffService {
     exchange.rejected = false;
     var processed = false;
     try {
+      // Journal the original profile and last-account selector before the
+      // callback can overwrite either, including on a cold-start retry.
+      _persistSnapshot(handoff, previous);
       processed = await process();
       // A disposed widget may report interruption after its switch committed.
       // The committed credentials, rather than widget lifetime, decide whether
@@ -329,7 +437,7 @@ class OidcPwaHandoffService {
         if (processed && exchange.rejected) {
           // Retire before yielding for rollback. Keep the lease until rollback
           // finishes so neither redelivery nor cancellation can interleave it.
-          _exchanges._retired.add(_key(handoff));
+          _markCancelled(handoff);
           try {
             await _restoreRejectedAuthentication(
               handoff,
@@ -416,6 +524,23 @@ class OidcPwaHandoffService {
       }
     }
     final restorations = <Future<void>>[];
+    final preferences = _authenticationPreferences;
+    final last = previous.lastAccount;
+    if (preferences != null && last != null) {
+      final lastServer = preferences.savedLastServerId;
+      final lastUser = preferences.savedLastUserId;
+      // Only the rejected import may roll its selector back. A newer token or
+      // another selected account belongs to the competing sign-in instead.
+      if (store.getUser(lastServer, lastUser)?.accessToken == token &&
+          normalizeServerBaseUrl(store.getServer(lastServer)?.address ?? '') ==
+              handoff.serverBaseUrl) {
+        // Start both writes without yielding between the selector's fields.
+        restorations.addAll([
+          preferences.setLastServerId(last.serverId),
+          preferences.setLastUserId(last.userId),
+        ]);
+      }
+    }
     for (final before in previous.profiles) {
       if (before.accessToken != token &&
           store.getUser(before.serverId, before.id)?.accessToken == token &&
@@ -496,18 +621,13 @@ class OidcPwaHandoffService {
       acknowledge(handoff);
       return;
     }
-    final stored = _pendingJson();
-    final exchange = _exchanges._entries[_key(handoff)];
-    final auth =
-        exchange?.auth ??
-        (stored != null && _matches(stored, handoff)
-            ? stored['auth'] as Map<String, dynamic>?
-            : null);
+    // Cancellation and expiry can be the first operation after a restart.
+    final exchange = _exchangeFor(handoff);
+    final auth = exchange.auth;
     // A deferred import still owns its original snapshot. Restore it on
     // cancellation/expiry too, without letting another callback interleave.
-    _exchanges._retired.add(_key(handoff));
+    _markCancelled(handoff);
     if (auth != null &&
-        exchange != null &&
         exchange.previous != null &&
         !exchange.rollbackApplied) {
       final owner = Object();
@@ -563,15 +683,22 @@ class OidcPwaHandoffService {
     if (pending != null) {
       attempts[_key(pending)] = pending;
     }
-    _exchanges._retired.addAll(attempts.keys);
+    for (final attempt in attempts.values) {
+      _markCancelled(attempt);
+    }
     for (final attempt in attempts.values) {
       unawaited(cancel(attempt));
     }
-    _writePending(null);
   }
 
   /// Read a pending attempt without requiring provider discovery, so startup
   /// can resume the requested sign-in before restoring a previous account.
+  Future<OidcPwaHandoff?> resumePendingHandoff() async {
+    final pending = pendingHandoff();
+    await _backgroundCleanup;
+    return pending;
+  }
+
   OidcPwaHandoff? pendingHandoff() {
     _pruneExchanges();
     try {
@@ -590,8 +717,12 @@ class OidcPwaHandoffService {
         remember(null);
         return null;
       }
+      if (data['cancelled'] == true) {
+        _cancelInBackground(handoff);
+        return null;
+      }
       if (isRetired(handoff)) {
-        remember(null);
+        if (!isCompleting(handoff)) remember(null);
         return null;
       }
       final auth = data['auth'];
@@ -602,7 +733,7 @@ class OidcPwaHandoffService {
       if (handoff.expired) {
         // cancel captures persisted credentials before acknowledgement clears
         // them, even after a cold start with an empty exchange store.
-        unawaited(cancel(handoff));
+        _cancelInBackground(handoff);
         return null;
       }
       return handoff;

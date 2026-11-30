@@ -114,14 +114,22 @@ class _StartupScreenState extends State<StartupScreen>
 
     // An explicit browser sign-in takes priority over the previous account,
     // including the active-session bootstrap shortcut after a cold relaunch.
-    final handoff = (widget.handoffService ?? OidcPwaHandoffService())
-        .pendingHandoff();
-    if (handoff != null) {
+    final OidcPwaHandoff? handoff;
+    try {
+      handoff = await (widget.handoffService ?? OidcPwaHandoffService())
+          .resumePendingHandoff();
+    } catch (_) {
+      // Failed rollback must not auto-login with the staged credentials.
+      if (mounted) context.go(Destinations.serverSelect);
+      return;
+    }
+    if (!mounted) return;
+    if (handoff case final pending?) {
       final server = serverRepo.servers
           .where(
             (s) =>
                 s.serverType == ServerType.jellyfin &&
-                normalizeServerBaseUrl(s.address) == handoff.serverBaseUrl,
+                normalizeServerBaseUrl(s.address) == pending.serverBaseUrl,
           )
           .firstOrNull;
       if (server != null) {

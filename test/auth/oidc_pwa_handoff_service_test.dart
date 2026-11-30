@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
 import 'package:moonfin/auth/services/oidc_provider_service.dart';
 import 'package:moonfin/auth/services/oidc_pwa_handoff_service.dart';
@@ -14,6 +15,7 @@ import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/util/server_url.dart';
 import 'package:moonfin/auth/store/authentication_store.dart';
+import 'package:moonfin/auth/store/authentication_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Adapter implements HttpClientAdapter {
@@ -56,6 +58,8 @@ class _CommittedSession extends Fake implements SessionRepository {
 
 class _ControlledStore extends AuthenticationStore {
   Completer<void>? releaseWrite;
+  Completer<void>? releaseRestore;
+  final restoreStarted = Completer<void>();
   final writeBlocked = Completer<void>();
   @override
   Future<void> putUser(PrivateUser user) async {
@@ -68,6 +72,10 @@ class _ControlledStore extends AuthenticationStore {
     PrivateUser user,
     String expectedToken,
   ) async {
+    if (releaseRestore case final release?) {
+      if (!restoreStarted.isCompleted) restoreStarted.complete();
+      await release.future;
+    }
     await super.putUserIfTokenMatches(user, expectedToken);
     await _waitForWrite();
   }
@@ -559,7 +567,11 @@ void main() {
         }
       }
       replacement.supersedePending();
-      expect(stored, isNull);
+      if (processing == null) {
+        expect(stored, isNull);
+      } else {
+        expect((jsonDecode(stored!) as Map)['cancelled'], true);
+      }
       expect(replacement.pendingHandoff(), isNull);
       if (stage == 'in flight') {
         redeem.complete(auth);
@@ -574,6 +586,7 @@ void main() {
         expect(await processing, false);
       }
       await loggedOut.future.timeout(const Duration(seconds: 1));
+      expect(stored, isNull);
       expect(
         adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
         hasLength(1),
@@ -861,6 +874,7 @@ void main() {
   group('saved handoff credential cleanup', () {
     late _ControlledStore saved;
     late UserRepository users;
+    late AuthenticationPreferences preferences;
     final server = Server(
       id: 'local-server',
       name: 'Jellyfin',
@@ -896,6 +910,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       saved = _ControlledStore();
       await saved.init();
+      final preferenceStore = PreferenceStore();
+      await preferenceStore.init();
+      preferences = AuthenticationPreferences(preferenceStore);
       await saved.putServer(server);
       // Use a distinct server ID for the same token on an unrelated server.
       await saved.putServer(
@@ -916,6 +933,7 @@ void main() {
       users = UserRepository()..setCurrentUser(user('alice', 'revoked-token'));
       GetIt.instance
         ..registerSingleton<AuthenticationStore>(saved)
+        ..registerSingleton<AuthenticationPreferences>(preferences)
         ..registerSingleton<UserRepository>(users);
     });
     tearDown(() async {
@@ -1390,6 +1408,296 @@ void main() {
             hasLength(1),
           );
           expect(await original.poll(request), isNull);
+        },
+      );
+    }
+
+    for (final terminal in ['reject', 'cancel', 'expire']) {
+      test(
+        'cold restart restores the original saved profile and last account on $terminal',
+        () async {
+          final before = user('alice', 'original-profile-token').copyWith(
+            name: 'Saved Alice',
+            sessionCommitted: true,
+            jellyfinSessionDeviceId: 'original-device',
+            jellyfinSessionClient: 'Moonfin',
+          );
+          await saved.putUser(before);
+          await preferences.setLastServerId('other-server');
+          await preferences.setLastUserId('previous-user');
+          await preferences.setAutoLogin('other-server', 'pinned-user');
+          String? pending;
+          final loggedOut = Completer<void>();
+          final adapter = _Adapter((options) {
+            if (options.path.endsWith('/Sessions/Logout')) loggedOut.complete();
+            return options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked;
+          });
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(attempt);
+          await original.poll(attempt);
+          expect(
+            await original.processCompletion(attempt, () async {
+              await saved.putUser(user('alice', 'revoked-token'));
+              await preferences.setLastServerId(server.id);
+              await preferences.setLastUserId('alice');
+              return false;
+            }),
+            false,
+          );
+
+          // Reload every persisted store and discard the exchange's runtime state.
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          final coldPreferences = PreferenceStore();
+          await coldPreferences.init();
+          await GetIt.instance.unregister<AuthenticationStore>();
+          await GetIt.instance.unregister<AuthenticationPreferences>();
+          GetIt.instance
+            ..registerSingleton<AuthenticationStore>(coldStore)
+            ..registerSingleton<AuthenticationPreferences>(
+              AuthenticationPreferences(coldPreferences),
+            );
+          users.setCurrentUser(null);
+          final replacement = service();
+          if (terminal == 'reject') {
+            final restored = replacement.restore(server.address, [provider])!;
+            final auth = (await replacement.poll(restored))!;
+            await replacement.processCompletion(restored, () async {
+              replacement.rejectCompletion(auth);
+              return true;
+            });
+          } else if (terminal == 'cancel') {
+            await replacement.cancel(replacement.pendingHandoff()!);
+          } else {
+            final stored = jsonDecode(pending!) as Map<String, dynamic>;
+            stored['expiresAt'] = DateTime.now()
+                .subtract(const Duration(minutes: 1))
+                .toIso8601String();
+            pending = jsonEncode(stored);
+            expect(replacement.pendingHandoff(), isNull);
+          }
+          await loggedOut.future.timeout(const Duration(seconds: 1));
+          final persisted = AuthenticationStore();
+          await persisted.init();
+          expect(
+            persisted.getUser(server.id, 'alice')?.toJson(),
+            before.toJson(),
+          );
+          final selectors = GetIt.instance<AuthenticationPreferences>();
+          expect(selectors.savedLastServerId, 'other-server');
+          expect(selectors.savedLastUserId, 'previous-user');
+          expect(selectors.savedAutoLoginServerId, 'other-server');
+          expect(selectors.savedAutoLoginUserId, 'pinned-user');
+          expect(pending, isNull);
+          expect(users.currentUser, isNull);
+          expect(
+            adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+            hasLength(1),
+          );
+        },
+      );
+    }
+
+    for (final selection in ['same profile', 'another account']) {
+      test(
+        'persisted rollback preserves a newer selection of $selection',
+        () async {
+          final before = user('alice', 'original-token');
+          await saved.putUser(before);
+          await preferences.setLastServerId('other-server');
+          await preferences.setLastUserId('previous-user');
+          String? pending;
+          final adapter = _Adapter(
+            (options) => options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked,
+          );
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(attempt);
+          await original.poll(attempt);
+          await original.processCompletion(attempt, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            await preferences.setLastServerId(server.id);
+            await preferences.setLastUserId('alice');
+            return false;
+          });
+          final sameProfile = selection == 'same profile';
+          final selected = user(
+            sameProfile ? 'alice' : 'bob',
+            'newer-token',
+          ).copyWith(sessionCommitted: true);
+          await saved.putUser(selected);
+          await preferences.setLastUserId(selected.id);
+          users.setCurrentUser(selected);
+          await service().cancel(attempt);
+          expect(preferences.savedLastServerId, server.id);
+          expect(preferences.savedLastUserId, selected.id);
+          expect(users.currentUser, same(selected));
+          expect(
+            saved.getUser(server.id, selected.id)!.accessToken,
+            'newer-token',
+          );
+          expect(
+            saved.getUser(server.id, 'alice')!.accessToken,
+            sameProfile ? 'newer-token' : 'original-token',
+          );
+          expect(pending, isNull);
+          expect(
+            adapter.requests.where((r) => r.path.endsWith('/Sessions/Logout')),
+            hasLength(1),
+          );
+        },
+      );
+    }
+
+    test(
+      'snapshot write failure prevents import and leaves completion retryable',
+      () async {
+        final before = user('alice', 'original-token');
+        await saved.putUser(before);
+        await preferences.setLastServerId(server.id);
+        await preferences.setLastUserId('bob');
+        var acceptSnapshot = false;
+        String? pending;
+        final adapter = _Adapter(
+          (options) => options.path.contains('/Poll/')
+              ? {'Status': 'complete'}
+              : revoked,
+        );
+        final service = OidcPwaHandoffService(
+          dio: Dio()..httpClientAdapter = adapter,
+          exchangeStore: OidcPwaHandoffExchangeStore(),
+          readPending: () => pending,
+          writePending: (value) {
+            if (acceptSnapshot ||
+                value == null ||
+                !(jsonDecode(value) as Map).containsKey('rollback')) {
+              pending = value;
+            }
+          },
+        );
+        service.remember(attempt);
+        await service.poll(attempt);
+        await expectLater(
+          service.processCompletion(attempt, () async {
+            fail('Credentials must not be imported without a durable snapshot');
+          }),
+          throwsStateError,
+        );
+        expect(service.isCompleting(attempt), false);
+        expect(
+          saved.getUser(server.id, 'alice')!.accessToken,
+          'original-token',
+        );
+        expect(preferences.savedLastUserId, 'bob');
+        expect(service.pendingHandoff(), isNotNull);
+        acceptSnapshot = true;
+        expect(
+          await service.processCompletion(attempt, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            await preferences.setLastUserId('alice');
+            return false;
+          }),
+          false,
+        );
+        await service.cancel(attempt);
+        expect(
+          saved.getUser(server.id, 'alice')!.accessToken,
+          'original-token',
+        );
+        expect(preferences.savedLastUserId, 'bob');
+        expect(pending, isNull);
+      },
+    );
+
+    for (final terminal in ['reject', 'cancel', 'expire', 'supersede']) {
+      test(
+        'restart during $terminal keeps the rollback journal until restoration finishes',
+        () async {
+          final request = _ExpiringHandoff(attempt);
+          final before = user('alice', 'original-token');
+          await saved.putUser(before);
+          await preferences.setLastServerId(server.id);
+          await preferences.setLastUserId('bob');
+          String? pending;
+          final loggedOut = Completer<void>();
+          final adapter = _Adapter((options) {
+            if (options.path.endsWith('/Sessions/Logout') &&
+                !loggedOut.isCompleted) {
+              loggedOut.complete();
+            }
+            return options.path.contains('/Poll/')
+                ? {'Status': 'complete'}
+                : revoked;
+          });
+          OidcPwaHandoffService service() => OidcPwaHandoffService(
+            dio: Dio()..httpClientAdapter = adapter,
+            exchangeStore: OidcPwaHandoffExchangeStore(),
+            readPending: () => pending,
+            writePending: (value) => pending = value,
+          );
+          final original = service();
+          original.remember(request);
+          final auth = (await original.poll(request))!;
+          await original.processCompletion(request, () async {
+            await saved.putUser(user('alice', 'revoked-token'));
+            await preferences.setLastUserId('alice');
+            return false;
+          });
+          final release = saved.releaseRestore = Completer<void>();
+          addTearDown(() {
+            if (!release.isCompleted) release.complete();
+          });
+          Future<Object?>? finishing;
+          switch (terminal) {
+            case 'reject':
+              finishing = original.processCompletion(request, () async {
+                original.rejectCompletion(auth);
+                return true;
+              });
+            case 'cancel':
+              finishing = original.cancel(request);
+            case 'expire':
+              request.forceExpired = true;
+              expect(original.pendingHandoff(), isNull);
+            case 'supersede':
+              original.supersedePending();
+          }
+          await saved.restoreStarted.future.timeout(const Duration(seconds: 1));
+          expect((jsonDecode(pending!) as Map)['cancelled'], true);
+          final coldStore = AuthenticationStore();
+          await coldStore.init();
+          await GetIt.instance.unregister<AuthenticationStore>();
+          GetIt.instance.registerSingleton<AuthenticationStore>(coldStore);
+          users.setCurrentUser(null);
+          final replacement = service();
+          expect(replacement.pendingHandoff(), isNull);
+          await loggedOut.future.timeout(const Duration(seconds: 1));
+          expect(
+            coldStore.getUser(server.id, 'alice')!.toJson(),
+            before.toJson(),
+          );
+          expect(preferences.savedLastUserId, 'bob');
+          expect(pending, isNull);
+          expect(await replacement.poll(request), isNull);
+          release.complete();
+          if (finishing != null) await finishing;
+          // Let the original process's background expiry/supersession settle.
+          await Future<void>.delayed(Duration.zero);
         },
       );
     }

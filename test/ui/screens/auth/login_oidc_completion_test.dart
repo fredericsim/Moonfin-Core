@@ -312,6 +312,9 @@ void main() {
       ..registerSingleton<MediaServerClientFactory>(_Factory(api))
       ..registerSingleton<UserPreferences>(_Prefs())
       ..registerSingleton<PreferenceStore>(prefs)
+      ..registerSingleton<AuthenticationPreferences>(
+        AuthenticationPreferences(prefs),
+      )
       ..registerSingleton<ServerPinService>(pins);
   });
   tearDown(() async {
@@ -378,12 +381,12 @@ void main() {
         }
         final users = UserRepository()..setCurrentUser(previous);
         GetIt.instance.registerSingleton<UserRepository>(users);
-        final realAuth = AuthRepository(
-          store,
-          AuthenticationPreferences(GetIt.instance<PreferenceStore>()),
-          sessions,
-          users,
-        );
+        final authPrefs = GetIt.instance<AuthenticationPreferences>();
+        await tester.runAsync(() async {
+          await authPrefs.setLastServerId(_server.id);
+          await authPrefs.setLastUserId(previousId);
+        });
+        final realAuth = AuthRepository(store, authPrefs, sessions, users);
         await GetIt.instance.unregister<AuthRepository>();
         GetIt.instance.registerSingleton<AuthRepository>(realAuth);
         final client =
@@ -480,6 +483,11 @@ void main() {
         expect(client.accessToken, successful ? 'token' : 'previous-token');
         expect(client.userId, successful ? 'google-user' : previousId);
         expect(users.currentUser?.id, successful ? 'google-user' : previousId);
+        expect(authPrefs.savedLastServerId, _server.id);
+        expect(
+          authPrefs.savedLastUserId,
+          successful ? 'google-user' : previousId,
+        );
         expect(
           store.getUser(_server.id, 'google-user')?.accessToken,
           successful ? 'token' : savedGoogleToken,

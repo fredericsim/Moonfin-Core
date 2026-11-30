@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -54,16 +56,23 @@ class _Connectivity extends Fake implements ConnectivityService {
 }
 
 class _StartupHandoff extends OidcPwaHandoffService {
+  final Future<void>? cleanupGate;
+  int cancellations = 0;
   _StartupHandoff({
     required String? Function() read,
     required void Function(String?) write,
+    this.cleanupGate,
   }) : super(
          exchangeStore: OidcPwaHandoffExchangeStore(),
          readPending: read,
          writePending: write,
        );
   @override
-  Future<void> cancel(OidcPwaHandoff handoff) async => acknowledge(handoff);
+  Future<void> cancel(OidcPwaHandoff handoff) async {
+    cancellations++;
+    await cleanupGate;
+    acknowledge(handoff);
+  }
 }
 
 void main() {
@@ -85,6 +94,70 @@ void main() {
       ..registerSingleton<ConnectivityService>(_Connectivity());
   });
   tearDown(() => GetIt.instance.reset());
+
+  for (final outcome in ['restore', 'bootstrap', 'failure']) {
+    testWidgets('startup waits for rollback before $outcome', (tester) async {
+      String? stored;
+      final cleanup = Completer<void>();
+      final handoff = _StartupHandoff(
+        read: () => stored,
+        write: (value) => stored = value,
+        cleanupGate: cleanup.future,
+      );
+      handoff.remember(
+        OidcPwaHandoff(
+          serverBaseUrl: 'https://jellyfin.test/base',
+          providerId: 'google',
+          id: 'i' * 43,
+          secret: 's' * 43,
+          browserUri: Uri.parse('https://jellyfin.test/start'),
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+        ),
+      );
+      final router = GoRouter(
+        initialLocation: '/start',
+        routes: [
+          GoRoute(
+            path: '/start',
+            builder: (_, _) => StartupScreen(
+              bootstrapActiveSession: outcome == 'bootstrap',
+              handoffService: handoff,
+            ),
+          ),
+          GoRoute(
+            path: '/home',
+            builder: (_, _) => const Scaffold(body: Text('Restored account')),
+          ),
+          GoRoute(
+            path: '/server-select',
+            builder: (_, _) => const Scaffold(body: Text('Choose an account')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pump(const Duration(seconds: 1));
+      expect(handoff.cancellations, 1);
+      expect(session.restores, 0);
+      expect(find.text('Restored account'), findsNothing);
+      if (outcome == 'failure') {
+        cleanup.completeError(StateError('Profile restoration failed'));
+      } else {
+        cleanup.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(session.restores, outcome == 'restore' ? 1 : 0);
+      expect(
+        find.text('Restored account'),
+        outcome == 'failure' ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.text('Choose an account'),
+        outcome == 'failure' ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final bootstrap in [false, true]) {
     for (final pending in [
