@@ -27,10 +27,12 @@ import 'package:logger/logger.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:playback_silo/playback_silo.dart' show siloEndedOnServerMessage;
 import 'package:server_core/server_core.dart';
+import 'package:server_jellyfin/server_jellyfin.dart';
 import 'package:server_silo/server_silo.dart'
     show SiloUsersApi, siloAccessChangedEvent;
 
 import '../../data/models/aggregated_item.dart';
+import '../../data/offline/connectivity_aware_media_server_client.dart';
 import '../../data/services/carplay_service.dart';
 import '../../data/services/cast/cast_service.dart';
 import '../../data/services/crash_report_service.dart';
@@ -345,6 +347,18 @@ class SessionRepository {
     // A client kept from an earlier session still has the old address.
     if (address != server.address) client.baseUrl = address;
 
+    final browserJellyfin = PlatformDetection.isWeb &&
+            client.serverType == ServerType.jellyfin
+        ? onlineClientOf(client) as JellyfinMediaServerClient
+        : null;
+    if (browserJellyfin != null) {
+      // This must also happen on an offline launch, where migration is skipped.
+      browserJellyfin.deviceInfo = restoreJellyfinWebSessionDevice(
+        _clientFactory.deviceInfo,
+        user,
+      );
+    }
+
     // A Silo profile restores its account's token pair and profile, because
     // the stored access token alone can't refresh.
     _siloTokens.putLogin(
@@ -383,8 +397,7 @@ class SessionRepository {
       } catch (_) {}
     }
 
-    if (PlatformDetection.isWeb &&
-        client.serverType == ServerType.jellyfin &&
+    if (browserJellyfin != null &&
         (!validateToken || validatedUser != null)) {
       if (selectionGeneration != _accountSelectionGeneration) return false;
       try {
@@ -392,6 +405,7 @@ class SessionRepository {
           client: client,
           user: user,
           saveUser: _authStore.putUser,
+          updateDeviceInfo: (device) => browserJellyfin.deviceInfo = device,
         );
       } catch (error) {
         // A disabled Quick Connect or an unreachable server must not prevent

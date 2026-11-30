@@ -29,11 +29,18 @@ Map<String, dynamic> _result({
 };
 
 class _Auth extends Fake implements AuthApi {
+  _Auth(this.client);
+  final _Client client;
   final calls = <String>[];
+  final validTokens = {'imported-jellyfin-token'};
+  String originalTokenDeviceId = 'jellyfin-web-device';
   bool approved = true;
   Object? failure;
+  Object? collectionFailure;
+  Object? authorizationFailure;
+  final issuedDeviceIds = <String>[];
   Completer<Map<String, dynamic>>? initiating;
-  Map<String, dynamic> result = _result();
+  Map<String, dynamic> Function(DeviceInfo)? result;
 
   @override
   Future<Map<String, dynamic>> initiateQuickConnect() async {
@@ -47,6 +54,16 @@ class _Auth extends Fake implements AuthApi {
     calls.add('authorize:$code');
     // Authorization uses the existing login; it never selects another user.
     expect(userId, isNull);
+    if (approved) {
+      // Jellyfin issues the token during authorization, revoking any prior
+      // login for that user/device before the result is collected.
+      if (client.deviceInfo.id == originalTokenDeviceId) {
+        validTokens.remove('imported-jellyfin-token');
+      }
+      validTokens.add('moonfin-token');
+      issuedDeviceIds.add(client.deviceInfo.id);
+      if (authorizationFailure case final error?) throw error;
+    }
     return approved;
   }
 
@@ -55,11 +72,16 @@ class _Auth extends Fake implements AuthApi {
     String secret,
   ) async {
     calls.add('collect:$secret');
-    return result;
+    if (collectionFailure case final error?) throw error;
+    return result?.call(client.deviceInfo) ??
+        _result(deviceId: client.deviceInfo.id);
   }
 }
 
 class _Client extends Fake implements MediaServerClient {
+  _Client() {
+    authApi = _Auth(this);
+  }
   @override
   ServerType get serverType => ServerType.jellyfin;
   @override
@@ -67,9 +89,9 @@ class _Client extends Fake implements MediaServerClient {
   @override
   String? userId = 'viewer';
   @override
-  DeviceInfo get deviceInfo => _device;
+  DeviceInfo deviceInfo = _device;
   @override
-  final _Auth authApi = _Auth();
+  late final _Auth authApi;
 }
 
 class _Store extends Fake implements AuthenticationStore {
@@ -97,6 +119,96 @@ PrivateUser _user() => PrivateUser(
 );
 
 void main() {
+  test(
+    'an overlapping identity change cannot commit the outdated exchange',
+    () async {
+      final client = _Client();
+      final initiating = client.authApi.initiating = Completer();
+      final binding = bindJellyfinWebSession(
+        client: client,
+        user: _user(),
+        updateDeviceInfo: (device) => client.deviceInfo = device,
+        saveUser: (_) async => fail('An outdated identity must not be saved'),
+      );
+      final rejected = expectLater(binding, throwsStateError);
+      const nextIdentity = DeviceInfo(
+        id: 'next-selection-device',
+        name: 'Desktop',
+        appName: 'Moonfin for Web',
+        appVersion: 'test',
+      );
+      client.deviceInfo = nextIdentity;
+      initiating.complete({'Code': '123456', 'Secret': 'private-secret'});
+      await rejected;
+      expect(client.deviceInfo, same(nextIdentity));
+      expect(client.authApi.calls, ['initiate']);
+      expect(client.authApi.validTokens, contains(client.accessToken));
+    },
+  );
+
+  test(
+    'retrying a failed collection uses another fresh device identity',
+    () async {
+      final client = _Client();
+      client.authApi.originalTokenDeviceId = _device.id;
+      client.authApi.collectionFailure = StateError('response lost');
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(
+          bindJellyfinWebSession(
+            client: client,
+            user: _user(),
+            updateDeviceInfo: (device) => client.deviceInfo = device,
+            saveUser: (_) async => fail('No result was collected'),
+          ),
+          throwsStateError,
+        );
+        expect(client.deviceInfo.id, _device.id);
+        expect(client.authApi.validTokens, contains(client.accessToken));
+      }
+      expect(client.authApi.issuedDeviceIds.toSet(), hasLength(2));
+      expect(client.authApi.issuedDeviceIds, isNot(contains(_device.id)));
+    },
+  );
+
+  test('saved bindings restore without an online login exchange', () {
+    final user = _user().copyWith(
+      accessToken: 'moonfin-token',
+      jellyfinSessionDeviceId: 'persisted-migration-device',
+      jellyfinSessionClient: _device.appName,
+    );
+    final restored = restoreJellyfinWebSessionDevice(_device, user);
+    expect(restored.id, 'persisted-migration-device');
+    expect(restored.name, _device.name);
+    expect(restored.appVersion, _device.appVersion);
+    expect(restoreJellyfinWebSessionDevice(_device, _user()), same(_device));
+  });
+
+  for (final failure in ['authorize', 'collect', 'save']) {
+    test('a legacy Moonfin token remains valid when $failure fails', () async {
+      final client = _Client();
+      client.authApi.originalTokenDeviceId = _device.id;
+      if (failure == 'authorize') {
+        client.authApi.authorizationFailure = StateError('response lost');
+      }
+      if (failure == 'collect') {
+        client.authApi.collectionFailure = StateError('response lost');
+      }
+      await expectLater(
+        bindJellyfinWebSession(
+          client: client,
+          updateDeviceInfo: (device) => client.deviceInfo = device,
+          user: _user(),
+          saveUser: (_) async => throw StateError('storage unavailable'),
+        ),
+        throwsStateError,
+      );
+      expect(client.accessToken, 'imported-jellyfin-token');
+      expect(client.authApi.validTokens, contains(client.accessToken));
+      expect(client.deviceInfo.id, _device.id);
+      expect(client.authApi.issuedDeviceIds.single, isNot(_device.id));
+    });
+  }
+
   test('normal Moonfin sign-in stores its verified device binding', () async {
     final store = _Store();
     final users = UserRepository();
@@ -119,6 +231,7 @@ void main() {
     PrivateUser? saved;
     final bound = await bindJellyfinWebSession(
       client: client,
+      updateDeviceInfo: (device) => client.deviceInfo = device,
       user: _user(),
       saveUser: (user) async {
         expect(client.accessToken, 'imported-jellyfin-token');
@@ -135,18 +248,24 @@ void main() {
     expect(saved, same(bound));
     expect(bound.id, 'viewer');
     expect(bound.canDownload, isTrue);
-    expect(bound.jellyfinSessionDeviceId, _device.id);
+    expect(bound.jellyfinSessionDeviceId, client.deviceInfo.id);
+    expect(bound.jellyfinSessionDeviceId, isNot(_device.id));
+    expect(client.authApi.validTokens, contains('imported-jellyfin-token'));
     expect(bound.jellyfinSessionClient, _device.appName);
 
     // Restoring the saved record never repeats the exchange or rotates tokens.
     final restored = PrivateUser.fromJson('viewer', 'server', bound.toJson());
     client.authApi.calls.clear();
+    client.deviceInfo =
+        _device; // A new launch starts with the installation ID.
     final reused = await bindJellyfinWebSession(
       client: client,
+      updateDeviceInfo: (device) => client.deviceInfo = device,
       user: restored,
       saveUser: (_) async => fail('A bound login must not be saved again'),
     );
     expect(reused, same(restored));
+    expect(client.deviceInfo.id, restored.jellyfinSessionDeviceId);
     expect(client.authApi.calls, isEmpty);
   });
 
@@ -156,6 +275,7 @@ void main() {
     await expectLater(
       bindJellyfinWebSession(
         client: client,
+        updateDeviceInfo: (device) => client.deviceInfo = device,
         user: _user(),
         saveUser: (_) async => fail('A denied exchange must not be saved'),
       ),
@@ -173,6 +293,7 @@ void main() {
       await expectLater(
         bindJellyfinWebSession(
           client: client,
+          updateDeviceInfo: (device) => client.deviceInfo = device,
           user: _user(),
           saveUser: (_) async => fail('A failed exchange must not be saved'),
         ),
@@ -183,29 +304,35 @@ void main() {
     },
   );
 
-  for (final result in [
-    _result(userId: 'another-user'),
-    _result(deviceId: 'jellyfin-web-device'),
-    _result(client: 'Jellyfin Web'),
-    {'AccessToken': 'new-token', 'UserId': 'viewer'},
-  ]) {
-    test(
-      'an unverified account/device response never replaces the login $result',
-      () async {
-        final client = _Client();
-        client.authApi.result = result;
-        await expectLater(
-          bindJellyfinWebSession(
-            client: client,
-            user: _user(),
-            saveUser: (_) async =>
-                fail('An unverified login must not be saved'),
-          ),
-          throwsStateError,
-        );
-        expect(client.accessToken, 'imported-jellyfin-token');
-      },
-    );
+  for (final invalid in ['user', 'device', 'client', 'missing-session']) {
+    test('an unverified $invalid response never replaces the login', () async {
+      final client = _Client();
+      client.authApi.result = (device) {
+        final result = _result(deviceId: device.id);
+        final session = result['SessionInfo'] as Map<String, dynamic>;
+        switch (invalid) {
+          case 'user':
+            result['User'] = {'Id': 'another-user'};
+          case 'device':
+            session['DeviceId'] = 'jellyfin-web-device';
+          case 'client':
+            session['Client'] = 'Jellyfin Web';
+          case 'missing-session':
+            result.remove('SessionInfo');
+        }
+        return result;
+      };
+      await expectLater(
+        bindJellyfinWebSession(
+          client: client,
+          updateDeviceInfo: (device) => client.deviceInfo = device,
+          user: _user(),
+          saveUser: (_) async => fail('An unverified login must not be saved'),
+        ),
+        throwsStateError,
+      );
+      expect(client.accessToken, 'imported-jellyfin-token');
+    });
   }
 
   test(
@@ -215,6 +342,7 @@ void main() {
       final initiating = client.authApi.initiating = Completer();
       final binding = bindJellyfinWebSession(
         client: client,
+        updateDeviceInfo: (device) => client.deviceInfo = device,
         user: _user(),
         saveUser: (_) async => fail('An outdated exchange must not be saved'),
       );
