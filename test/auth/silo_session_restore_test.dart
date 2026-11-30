@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,6 +11,9 @@ import 'package:server_core/server_core.dart';
 import 'package:server_jellyfin/server_jellyfin.dart';
 import 'package:server_silo/server_silo.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import '../support/controlled_preferences_store.dart';
 
 const _device = DeviceInfo(
   id: 'device',
@@ -91,9 +95,12 @@ void main() {
   late SiloTokenStorage storage;
   late _Silo server;
   late SiloMediaServerClient client;
+  late ControlledPreferencesStore platform;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    platform = ControlledPreferencesStore();
+    SharedPreferencesStorePlatform.instance = platform;
     store = AuthenticationStore();
     await store.init();
     storage = SiloTokenStorage(store);
@@ -104,6 +111,65 @@ void main() {
       httpClientAdapter: server,
       clock: () => _now,
     );
+  });
+
+  for (final succeeds in [true, false]) {
+    test(
+      'a live refresh survives a ${succeeds ? 'pending' : 'failed'} save',
+      () async {
+        await storage.save('s1', '9', _pair('1'));
+        storage.restore(client: client, user: _user());
+        final writing = Completer<void>();
+        final persist = Completer<bool>();
+        platform.onWrite = () {
+          if (!writing.isCompleted) writing.complete();
+          return persist.future;
+        };
+
+        await client.refreshSession();
+        await writing.future;
+        if (!succeeds) {
+          persist.complete(false);
+          await pumpEventQueue();
+        }
+        try {
+          storage.restore(client: client, user: _user());
+          expect(client.session.tokens?.refreshToken, 'refresh-new');
+          expect(client.accessToken, 'access-new');
+        } finally {
+          platform.onWrite = null;
+          if (!persist.isCompleted) persist.complete(true);
+          await pumpEventQueue();
+        }
+      },
+    );
+  }
+
+  test('a refused login stays ended while its removal is pending', () async {
+    await storage.save('s1', '9', _pair('1'));
+    storage.restore(client: client, user: _user());
+    server.refuseRefresh = true;
+    final writing = Completer<void>();
+    final persist = Completer<bool>();
+    platform.onWrite = () {
+      writing.complete();
+      return persist.future;
+    };
+
+    await client.refreshSession();
+    await writing.future;
+    try {
+      storage.restore(client: client, user: _user());
+      expect(client.session.tokens, isNull);
+      expect(client.accessToken, isNull);
+    } finally {
+      platform.onWrite = null;
+      persist.complete(true);
+      await pumpEventQueue();
+    }
+    storage.restore(client: client, user: _user());
+    expect(client.session.tokens, isNull);
+    expect(client.accessToken, isNull);
   });
 
   test('restores the stored pair, the main profile and the binding', () async {

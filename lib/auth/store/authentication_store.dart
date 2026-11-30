@@ -13,6 +13,7 @@ class AuthenticationStore {
   final _logger = Logger();
   SharedPreferences? _prefs;
   Map<String, dynamic> _data = {'version': _currentVersion, 'servers': {}};
+  Future<void> _pendingWrite = Future<void>.value();
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -31,10 +32,43 @@ class AuthenticationStore {
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _save(Map<String, dynamic> data) async {
     final prefs = _prefs;
     if (prefs == null) return;
-    await prefs.setString(_storeKey, jsonEncode(_data));
+    final previous = prefs.getString(_storeKey);
+    try {
+      if (!await prefs.setString(_storeKey, jsonEncode(data))) {
+        throw StateError('Failed to persist authentication store');
+      }
+    } catch (_) {
+      // SharedPreferences changes its cache before the platform write finishes.
+      // Restore that cache too, so reopening this store cannot read a failed
+      // credential update. These setters restore the cache even if disk still
+      // cannot be written; preserve the original failure for the caller.
+      try {
+        if (previous == null) {
+          await prefs.remove(_storeKey);
+        } else {
+          await prefs.setString(_storeKey, previous);
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> _update(bool Function(Map<String, dynamic>) updateServers) {
+    final write = _pendingWrite.then((_) async {
+      final servers = _servers;
+      if (!updateServers(servers)) return;
+      final nextData = {..._data, 'servers': servers};
+      await _save(nextData);
+      // Readers, including library aggregation, see only committed credentials.
+      _data = nextData;
+    });
+    // Serialize snapshots and cache restoration without blocking later updates
+    // when a write fails. The original future still reports the caller's error.
+    _pendingWrite = write.catchError((Object _) {});
+    return write;
   }
 
   Map<String, dynamic> get _servers {
@@ -59,8 +93,7 @@ class AuthenticationStore {
     return Server.fromJson(serverId, serverData);
   }
 
-  Future<void> putServer(Server server) async {
-    final servers = Map<String, dynamic>.from(_servers);
+  Future<void> putServer(Server server) => _update((servers) {
     final serverJson = Map<String, dynamic>.from(server.toJson());
     final existing = servers[server.id];
     if (existing is Map) {
@@ -76,16 +109,13 @@ class AuthenticationStore {
       }
     }
     servers[server.id] = serverJson;
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
-  Future<void> removeServer(String serverId) async {
-    final servers = Map<String, dynamic>.from(_servers);
+  Future<void> removeServer(String serverId) => _update((servers) {
     servers.remove(serverId);
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
   List<PrivateUser> getUsers(String serverId) {
     final raw = _servers[serverId];
@@ -117,28 +147,26 @@ class AuthenticationStore {
     return PrivateUser.fromJson(userId, serverId, userData);
   }
 
-  Future<void> putUser(PrivateUser user) async {
-    final servers = Map<String, dynamic>.from(_servers);
-    final serverData =
-        Map<String, dynamic>.from(servers[user.serverId] as Map? ?? {});
-    final users =
-        Map<String, dynamic>.from(serverData['users'] as Map? ?? {});
+  Future<void> putUser(PrivateUser user) => _update((servers) {
+    final serverData = Map<String, dynamic>.from(
+      servers[user.serverId] as Map? ?? {},
+    );
+    final users = Map<String, dynamic>.from(serverData['users'] as Map? ?? {});
 
     users[user.id] = user.toJson();
     serverData['users'] = users;
     servers[user.serverId] = serverData;
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
-  Future<void> removeUser(String serverId, String userId) async {
-    final servers = Map<String, dynamic>.from(_servers);
+  Future<void> removeUser(String serverId, String userId) => _update((servers) {
     final serverData = servers[serverId] as Map<String, dynamic>?;
-    if (serverData == null) return;
+    if (serverData == null) return false;
 
     final mutableServerData = Map<String, dynamic>.from(serverData);
-    final users =
-        Map<String, dynamic>.from(mutableServerData['users'] as Map? ?? {});
+    final users = Map<String, dynamic>.from(
+      mutableServerData['users'] as Map? ?? {},
+    );
     final removed = users.remove(userId);
     mutableServerData['users'] = users;
     // A Silo account's tokens go with its last user on this server, so a
@@ -153,9 +181,8 @@ class AuthenticationStore {
       mutableServerData[_siloAccountsKey] = accounts;
     }
     servers[serverId] = mutableServerData;
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
   // Silo accounts. A Silo login belongs to an account, and the Moonfin user is
   // one of its profiles. The account's token pair is stored once per
@@ -196,10 +223,10 @@ class AuthenticationStore {
     String accountId,
     Map<String, dynamic> tokens, {
     bool newLogin = false,
-  }) async {
-    final servers = Map<String, dynamic>.from(_servers);
-    final serverData =
-        Map<String, dynamic>.from(servers[serverId] as Map? ?? {});
+  }) => _update((servers) {
+    final serverData = Map<String, dynamic>.from(
+      servers[serverId] as Map? ?? {},
+    );
     final accounts = Map<String, dynamic>.from(
       serverData[_siloAccountsKey] as Map? ?? {},
     );
@@ -220,9 +247,8 @@ class AuthenticationStore {
     };
     serverData[_siloAccountsKey] = accounts;
     servers[serverId] = serverData;
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
   static const _profileTokensKey = 'profileTokens';
 
@@ -248,22 +274,21 @@ class AuthenticationStore {
     String accountId,
     String profileId,
     Map<String, dynamic>? proof,
-  ) async {
-    final servers = Map<String, dynamic>.from(_servers);
+  ) => _update((servers) {
     final raw = servers[serverId];
-    if (raw is! Map) return;
+    if (raw is! Map) return false;
     final serverData = Map<String, dynamic>.from(raw);
     final accounts = Map<String, dynamic>.from(
       serverData[_siloAccountsKey] as Map? ?? {},
     );
     final record = accounts[accountId];
-    if (record is! Map) return;
+    if (record is! Map) return false;
     final updated = Map<String, dynamic>.from(record);
     final proofs = Map<String, dynamic>.from(
       updated[_profileTokensKey] as Map? ?? {},
     );
     if (proof == null) {
-      if (proofs.remove(profileId) == null) return;
+      if (proofs.remove(profileId) == null) return false;
     } else {
       proofs[profileId] = proof;
     }
@@ -275,23 +300,21 @@ class AuthenticationStore {
     accounts[accountId] = updated;
     serverData[_siloAccountsKey] = accounts;
     servers[serverId] = serverData;
-    _data['servers'] = servers;
-    await _save();
-  }
+    return true;
+  });
 
   /// Forgets a Silo account's tokens (its users stay until removed).
-  Future<void> removeSiloAccount(String serverId, String accountId) async {
-    final servers = Map<String, dynamic>.from(_servers);
-    final raw = servers[serverId];
-    if (raw is! Map) return;
-    final serverData = Map<String, dynamic>.from(raw);
-    final accounts = Map<String, dynamic>.from(
-      serverData[_siloAccountsKey] as Map? ?? {},
-    );
-    if (accounts.remove(accountId) == null) return;
-    serverData[_siloAccountsKey] = accounts;
-    servers[serverId] = serverData;
-    _data['servers'] = servers;
-    await _save();
-  }
+  Future<void> removeSiloAccount(String serverId, String accountId) =>
+      _update((servers) {
+        final raw = servers[serverId];
+        if (raw is! Map) return false;
+        final serverData = Map<String, dynamic>.from(raw);
+        final accounts = Map<String, dynamic>.from(
+          serverData[_siloAccountsKey] as Map? ?? {},
+        );
+        if (accounts.remove(accountId) == null) return false;
+        serverData[_siloAccountsKey] = accounts;
+        servers[serverId] = serverData;
+        return true;
+      });
 }

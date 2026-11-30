@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/auth/models/server.dart';
 import 'package:moonfin/auth/models/user.dart';
 import 'package:moonfin/auth/models/login_state.dart';
 import 'package:moonfin/auth/repositories/auth_repository.dart';
@@ -9,7 +10,14 @@ import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/auth/services/jellyfin_web_session_binding.dart';
 import 'package:moonfin/auth/store/authentication_preferences.dart';
 import 'package:moonfin/auth/store/authentication_store.dart';
+import 'package:moonfin/auth/store/credential_store.dart';
+import 'package:moonfin/data/repositories/multi_server_repository.dart';
+import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import '../support/controlled_preferences_store.dart';
 
 const _device = DeviceInfo(
   id: 'moonfin-desktop',
@@ -109,6 +117,29 @@ class _Prefs extends Fake implements AuthenticationPreferences {
 
 class _Sessions extends Fake implements SessionRepository {}
 
+class _LibrarySessions extends _Sessions {
+  @override
+  int get accountSelectionGeneration => 0;
+  @override
+  String get activeServerId => 'server';
+  @override
+  String get activeUserId => 'viewer';
+}
+
+class _Credentials extends Fake implements CredentialStore {}
+
+class _Factory extends Fake implements MediaServerClientFactory {
+  _Factory(this.client);
+  final MediaServerClient client;
+
+  @override
+  MediaServerClient getClient({
+    required String serverId,
+    required ServerType serverType,
+    required String baseUrl,
+  }) => client;
+}
+
 PrivateUser _user() => PrivateUser(
   id: 'viewer',
   name: 'Viewer',
@@ -119,6 +150,65 @@ PrivateUser _user() => PrivateUser(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final throwsOnWrite in [true, false]) {
+    test('library aggregation keeps the original identity after persistence '
+        '${throwsOnWrite ? 'throws' : 'returns false'}', () async {
+      SharedPreferences.setMockInitialValues({});
+      final platform = ControlledPreferencesStore();
+      SharedPreferencesStorePlatform.instance = platform;
+      final store = AuthenticationStore();
+      await store.init();
+      await store.putServer(
+        Server(
+          id: 'server',
+          name: 'Jellyfin',
+          address: 'https://example.test',
+          version: 'test',
+          serverType: ServerType.jellyfin,
+          dateAdded: DateTime.utc(2026),
+        ),
+      );
+      await store.putUser(_user());
+      final client = _Client();
+      client.authApi.originalTokenDeviceId = _device.id;
+      platform.onWrite = () async {
+        if (throwsOnWrite) throw StateError('storage unavailable');
+        return false;
+      };
+
+      await expectLater(
+        bindJellyfinWebSession(
+          client: client,
+          user: store.getUser('server', 'viewer')!,
+          saveUser: store.putUser,
+          updateDeviceInfo: (device) => client.deviceInfo = device,
+        ),
+        throwsStateError,
+      );
+      // Exercise the exact later consumer that used to re-adopt the failed
+      // replacement token after the binding restored the old device ID.
+      final libraries = MultiServerRepository(
+        store,
+        _Credentials(),
+        _Factory(client),
+        _LibrarySessions(),
+      );
+      expect(
+        (await libraries.getLoggedInServers()).single.client,
+        same(client),
+      );
+      expect(client.accessToken, 'imported-jellyfin-token');
+      expect(client.deviceInfo.id, _device.id);
+      expect(client.authApi.validTokens, contains(client.accessToken));
+      expect(
+        store.getUser('server', 'viewer')!.jellyfinSessionDeviceId,
+        isNull,
+      );
+    });
+  }
+
   test(
     'an overlapping identity change cannot commit the outdated exchange',
     () async {

@@ -221,6 +221,8 @@ dev_dependencies:
   # Lets a test stand in for the Android side of path_provider.
   path_provider_platform_interface: ^2.1.2
   plugin_platform_interface: ^2.1.8
+  # Exercise failed credential writes through the real preferences cache.
+  shared_preferences_platform_interface: ^2.4.2
 
 dependency_overrides:
   # objective_c 9.3.0's build hook imports a private path out of
