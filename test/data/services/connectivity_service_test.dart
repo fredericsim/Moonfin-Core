@@ -59,7 +59,6 @@ void main() {
     final baseUrl = 'http://${server.address.address}:${server.port}';
     final client = _MockMediaServerClient();
     when(() => client.serverType).thenReturn(ServerType.jellyfin);
-    when(() => client.baseUrl).thenReturn(baseUrl);
     when(() => client.systemApi)
         .thenReturn(EmbySystemApi(Dio(BaseOptions(baseUrl: baseUrl))));
     GetIt.instance.registerSingleton<MediaServerClient>(client);
@@ -196,27 +195,62 @@ void main() {
     expect(service.canReachServer, isTrue);
   });
 
-  test('leaves the server alone while the device itself is offline', () async {
-    failuresLeft = 99;
-    // On another machine, so losing the network cuts it off.
-    when(() => GetIt.instance<MediaServerClient>().baseUrl)
-        .thenReturn('http://192.168.1.20:8096');
+  test('recovers after failed probes with no network reported', () async {
+    answer = HttpStatus.serviceUnavailable;
     final service = serviceOnline(online: false);
     addTearDown(service.dispose);
 
     await service.recheckNow();
     expect(service.canReachServer, isFalse);
+    expect(probes, 2);
 
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    expect(probes, 0);
+    // The local server comes back without an OS connectivity event or a
+    // manual recheck. Background retries must restore browsing on their own.
+    answer = HttpStatus.ok;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(service.canReachServer, isTrue);
+    expect(probes, 3);
+
+    // A successful probe cancels further retries.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(probes, 3);
   });
 
-  test('a server on this device is reached with every radio off', () async {
+  test('reaches a server that answers with no network reported', () async {
     final service = serviceOnline(online: false);
     addTearDown(service.dispose);
 
     await service.recheckNow();
     expect(service.canReachServer, isTrue);
     expect(probes, 1);
+  });
+
+  test('losing only the internet keeps a LAN server reachable', () async {
+    final events = StreamController<List<ConnectivityResult>>();
+    addTearDown(events.close);
+    when(() => connectivity.onConnectivityChanged)
+        .thenAnswer((_) => events.stream);
+    final service = serviceOnline(online: true)..initialize();
+    addTearDown(service.dispose);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    events.add([ConnectivityResult.none]);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(service.canReachServer, isTrue);
+    expect(probes, 2);
+  });
+
+  // The launch check runs before sign-in registers a client to ping.
+  test('sign-in finds the server with no network reported', () async {
+    final client = GetIt.instance<MediaServerClient>();
+    await GetIt.instance.unregister<MediaServerClient>();
+    final service = serviceOnline(online: false);
+    addTearDown(service.dispose);
+    await service.recheckNow();
+    expect(service.canReachServer, isFalse);
+
+    GetIt.instance.registerSingleton<MediaServerClient>(client);
+    await service.onServerClientReady('server');
+    expect(service.canReachServer, isTrue);
   });
 }

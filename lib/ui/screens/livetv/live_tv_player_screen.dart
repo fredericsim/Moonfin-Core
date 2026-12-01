@@ -11,6 +11,7 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
 import 'package:volume_controller/volume_controller.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../../data/services/log_service.dart';
 import '../../../data/services/user_data_sync.dart';
@@ -70,7 +71,7 @@ class LiveTvPlayerScreen extends StatefulWidget {
 }
 
 class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
-    with WidgetsBindingObserver, ImmersiveSystemUi {
+    with WidgetsBindingObserver, ImmersiveSystemUi, WindowListener {
   late List<GuideChannel> _syncedChannels;
   final _manager = GetIt.instance<PlaybackManager>();
   // media_kit isn't registered on platforms that run a different backend, so
@@ -120,6 +121,8 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   bool _forcedLandscape = !PlatformDetection.isWeb;
   bool _isWebFullscreen = false;
   bool? _wasWebFullscreenOnEntry;
+  bool _isFullscreen = false;
+  bool? _wasFullscreenOnEntry;
 
   GuideProgram? _currentProgram;
   LiveTvRecordingState? _recordingState;
@@ -259,6 +262,10 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     _currentIndex = widget.startIndex;
     _applyPlayerDisplayMode();
     if (PlatformDetection.isWeb) unawaited(_syncWebFullscreenState());
+    if (!PlatformDetection.isWeb && PlatformDetection.useDesktopUi) {
+      unawaited(_syncFullscreen());
+      if (PlatformDetection.isDesktop) windowManager.addListener(this);
+    }
     _applySubtitleStyle();
     _prefs.addListener(_applySubtitleStyle);
     _backendSub = _manager.backendChangedStream.listen((backend) {
@@ -400,6 +407,12 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
       _manager.stop(userInitiated: false);
     }
     unawaited(_releasePlayerDisplayMode(exitWebFullscreen: true));
+    if (PlatformDetection.isDesktop) windowManager.removeListener(this);
+    // The guide should stay fullscreen; restore the native window only
+    // when the player itself closes. Web restoration happens above.
+    if (!PlatformDetection.isWeb && _wasFullscreenOnEntry == false) {
+      unawaited(FullscreenHelper.setFullscreen(false));
+    }
     super.dispose();
   }
 
@@ -1160,7 +1173,12 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   bool get _canRecordCurrentProgram => canRecordAiring(_currentProgram);
 
   Future<void> _showRecordingDialog() async {
-    if (_recordingActionInProgress || _isSwitching || _isStopping) return;
+    if (_recordingActionInProgress ||
+        _isSwitching ||
+        _isStopping ||
+        !canManageLiveTv()) {
+      return;
+    }
     final l10n = AppLocalizations.of(context);
     _recordingActionInProgress = true;
     _hideTimer?.cancel();
@@ -1545,6 +1563,27 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     setState(() => _forcedLandscape = !_forcedLandscape);
     _applyPlayerDisplayMode();
   }
+
+  Future<void> _toggleFullscreen() async {
+    await FullscreenHelper.toggle();
+    await _syncFullscreen();
+  }
+
+  Future<void> _syncFullscreen() async {
+    try {
+      final full = await FullscreenHelper.isFullscreen();
+      _wasFullscreenOnEntry ??= full;
+      if (mounted) setState(() => _isFullscreen = full);
+    } catch (_) {}
+  }
+
+  // F11, Alt+Enter, a remote's fullscreen command and the title bar change
+  // fullscreen without the button.
+  @override
+  void onWindowEnterFullScreen() => unawaited(_syncFullscreen());
+
+  @override
+  void onWindowLeaveFullScreen() => unawaited(_syncFullscreen());
 
   void _applyPlayerDisplayMode() {
     setImmersive(true);
@@ -2326,6 +2365,7 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
 
     return Video(
       controller: controller,
+      wakelock: false,
       controls: NoVideoControls,
       fit: BoxFit.contain,
       fill: Colors.black,
@@ -2848,6 +2888,18 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
             )
           else
             const Spacer(),
+          if (!PlatformDetection.isWeb && PlatformDetection.useDesktopUi) ...[
+            const SizedBox(width: AppSpacing.spaceSm),
+            _buildOverlayControlButton(
+              icon: _isFullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+              tooltip: _isFullscreen
+                  ? l10n.playerTooltipExitFullscreen
+                  : l10n.playerTooltipEnterFullscreen,
+              onPressed: () => unawaited(_toggleFullscreen()),
+            ),
+          ],
         ],
       ),
     );

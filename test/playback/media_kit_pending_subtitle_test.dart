@@ -10,7 +10,19 @@ import 'package:moonfin/playback/media_kit_player_backend.dart';
 import 'package:moonfin/playback/subtitle_fonts.dart';
 import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _CachePathProvider extends PathProviderPlatform
+    with MockPlatformInterfaceMixin {
+  _CachePathProvider(this.path);
+
+  String? path;
+
+  @override
+  Future<String?> getApplicationCachePath() async => path;
+}
 
 class _Native extends Fake implements NativePlayer {
   List<Map<String, dynamic>> tracks = [];
@@ -215,6 +227,63 @@ void main() {
   tearDown(() {
     if (!disposed) backend.dispose();
     prefs.dispose();
+  });
+
+  group('buffer ahead across videos', () {
+    late _CachePathProvider paths;
+
+    setUp(() async {
+      final cache = Directory.systemTemp.createTempSync('mpv-buffer-budget');
+      final previous = PathProviderPlatform.instance;
+      paths = _CachePathProvider(cache.path);
+      PathProviderPlatform.instance = paths;
+      addTearDown(() {
+        PathProviderPlatform.instance = previous;
+        cache.deleteSync(recursive: true);
+      });
+      // Small budgets exercise the disk path without depending on gigabytes
+      // of free space or loading real media.
+      properties.addAll({
+        'cache-secs': '3600000',
+        'demuxer-readahead-secs': '1',
+        'demuxer-max-bytes': '1024',
+        'cache-on-disk': 'no',
+        'demuxer-cache-dir': '',
+      });
+      await prefs.set(UserPreferences.bufferAhead, '120');
+    });
+
+    Future<void> playVideo(String name, int bitrate) => backend.play({
+      'url': 'https://server/$name.mkv',
+      'mediaType': 'video',
+      'sourceBitrate': bitrate,
+      'autoPlay': false,
+    });
+
+    test('same duration resizes the budget for each source bitrate', () async {
+      await playVideo('first', 1024);
+      expect(properties['demuxer-max-bytes'], '19200');
+
+      await playVideo('higher-bitrate', 10240);
+      expect(properties['demuxer-max-bytes'], '192000');
+      expect(properties['cache-secs'], '120');
+
+      await playVideo('fits-in-memory', 40);
+      expect(properties['demuxer-max-bytes'], '1024');
+      expect(properties['cache-on-disk'], 'no');
+      expect(properties['demuxer-cache-dir'], '');
+    });
+
+    test('same duration falls back when cache storage becomes unavailable', () async {
+      await playVideo('first', 1024);
+      expect(properties['demuxer-max-bytes'], '19200');
+
+      paths.path = null;
+      await playVideo('second', 1024);
+      expect(properties['demuxer-max-bytes'], '1024');
+      expect(properties['cache-on-disk'], 'no');
+      expect(properties['cache-secs'], '120');
+    });
   });
 
   test('audio startup does not require a native player', () async {

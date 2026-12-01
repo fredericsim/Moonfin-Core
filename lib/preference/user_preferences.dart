@@ -477,6 +477,9 @@ class UserPreferences extends ChangeNotifier {
     'smart_downloads_applied_keep_ready',
     // Per account but never synced: the profile this device syncs with.
     'pref_plugin_sync_profile',
+    // Per account but never synced: Mine or Everyone on the Recordings
+    // screen, which only means something for that user on that server.
+    'pref_livetv_recordings_scope',
     // Newly synced settings. Anything that goes to the server profile has to be stored
     // per server and user, or one server's value is read back on the next.
     'all_genres_image_type',
@@ -718,6 +721,7 @@ class UserPreferences extends ChangeNotifier {
     'prefer_sdh_subtitles',
     'prefer_text_subtitles',
     'prefer_external_subtitles',
+    'pref_rewind_subtitles',
     'app_theme_id',
     'pref_custom_theme_id',
     'pref_glass_quality',
@@ -1100,14 +1104,19 @@ class UserPreferences extends ChangeNotifier {
         )
       : const AudioCapabilityProfile.optimistic();
 
-  /// Whether the IEC app packer is the active output path: the preference is
-  /// set, the engine is Media3, and this is Android TV. The single choke
-  /// point that keeps every other engine and platform untouched.
-  bool get media3IecPackerSelected =>
-      get(audioPassthroughOutput) == AudioPassthroughOutput.iecPacker &&
+  /// The live passthrough output: the preference when the engine is Media3
+  /// on Android TV, otherwise [AudioPassthroughOutput.platform]. The single
+  /// choke point that keeps every other engine and platform untouched.
+  AudioPassthroughOutput get media3PassthroughOutput =>
       get(playbackEnginePreference) == PlaybackEnginePreference.media3 &&
-      PlatformDetection.isAndroid &&
-      PlatformDetection.isTV;
+          PlatformDetection.isAndroid &&
+          PlatformDetection.isTV
+      ? get(audioPassthroughOutput)
+      : AudioPassthroughOutput.platform;
+
+  /// Whether the IEC app packer carries every eligible codec.
+  bool get media3IecPackerSelected =>
+      media3PassthroughOutput == AudioPassthroughOutput.iecPacker;
 
   // Mode-aware passthrough resolution. Disabled bitstreams nothing, auto
   // follows the detected hardware capability, and manual follows the stored
@@ -1115,19 +1124,24 @@ class UserPreferences extends ChangeNotifier {
   // the live detected profile is used. Under the IEC packer the capability
   // predicate is the codec's IEC carrier eligibility instead of the raw
   // passthrough encoding, so auto mode and the advertised server profile
-  // follow what the IEC path can actually carry.
+  // follow what the IEC path can actually carry. [appPacked] overrides that
+  // per codec, for the TrueHD-only packer.
   bool _resolvePassthrough(
     Preference<bool> pref,
     bool Function(AudioCapabilityProfile) capabilityOf,
     bool Function(AudioCapabilityProfile) iecCapabilityOf,
-    AudioCapabilityProfile? profile,
-  ) {
-    switch (get(audioPassthroughMode)) {
+    AudioCapabilityProfile? profile, {
+    bool? appPacked,
+  }) {
+    final mode = PlatformDetection.systemDecidesPassthrough
+        ? AudioPassthroughMode.auto
+        : get(audioPassthroughMode);
+    switch (mode) {
       case AudioPassthroughMode.disabled:
         return false;
       case AudioPassthroughMode.auto:
         final capabilities = profile ?? detectedAudioCapabilities;
-        return media3IecPackerSelected
+        return (appPacked ?? media3IecPackerSelected)
             ? iecCapabilityOf(capabilities)
             : capabilityOf(capabilities);
       case AudioPassthroughMode.manual:
@@ -1176,6 +1190,7 @@ class UserPreferences extends ChangeNotifier {
         (p) => p.canPassthroughTrueHd,
         (p) => p.canIecTrueHd,
         profile,
+        appPacked: media3PassthroughOutput != AudioPassthroughOutput.platform,
       );
 
   /// The effective passthrough codec set for the current mode, in wire form
@@ -2417,6 +2432,11 @@ class UserPreferences extends ChangeNotifier {
     values: MaxVideoResolution.values,
   );
 
+  static final bufferAhead = Preference(
+    key: 'buffer_ahead',
+    defaultValue: 'default',
+  );
+
   static final mediaQueuingEnabled = Preference(
     key: 'pref_enable_tv_queuing',
     defaultValue: true,
@@ -3148,6 +3168,11 @@ class UserPreferences extends ChangeNotifier {
 
   static final preferExternalSubtitles = Preference(
     key: 'prefer_external_subtitles',
+    defaultValue: false,
+  );
+
+  static final rewindSubtitles = Preference(
+    key: 'pref_rewind_subtitles',
     defaultValue: false,
   );
 
@@ -4245,6 +4270,12 @@ class UserPreferences extends ChangeNotifier {
         defaultValue: false,
       );
 
+  static Preference<bool> pluginMissingOnServer(String serverKey) =>
+      Preference(
+        key: 'pref_plugin_missing_$serverKey',
+        defaultValue: false,
+      );
+
   /// How far through the first-run setup this server and user have been taken.
   ///
   /// A version rather than a flag, so a release that adds a step can show only
@@ -4382,6 +4413,13 @@ class UserPreferences extends ChangeNotifier {
   /// scoped to the active server and user, so this preference is scoped too.
   static final liveTvLastChannelId = Preference(
     key: 'live_tv_last_channel_id',
+    defaultValue: '',
+  );
+
+  /// Mine or Everyone on the Live TV Recordings screen: '' until the user has
+  /// chosen, then 'mine' or 'everyone'. Scoped per server and user.
+  static const recordingsScope = Preference<String>(
+    key: 'pref_livetv_recordings_scope',
     defaultValue: '',
   );
 

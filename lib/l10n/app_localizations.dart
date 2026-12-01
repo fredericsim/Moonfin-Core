@@ -544,6 +544,36 @@ abstract class AppLocalizations {
   /// **'Active'**
   String get accountActive;
 
+  /// Menu item on the signed-in profile in the Switch User screen that opens a picker for a new profile picture
+  ///
+  /// In en, this message translates to:
+  /// **'Change picture'**
+  String get profilePictureChange;
+
+  /// Menu item on the signed-in profile in the Switch User screen that removes its profile picture
+  ///
+  /// In en, this message translates to:
+  /// **'Remove picture'**
+  String get profilePictureRemove;
+
+  /// Tooltip and screen reader label of the camera button on the signed-in profile's avatar in the Switch User screen
+  ///
+  /// In en, this message translates to:
+  /// **'Change profile picture'**
+  String get profilePictureEditHint;
+
+  /// Error under the signed-in profile in the Switch User screen when the picked file can't be used. {server} is the server's product name
+  ///
+  /// In en, this message translates to:
+  /// **'This image can\'t be used as a profile picture on {server}'**
+  String profilePictureUnsupported(String server);
+
+  /// Error under the signed-in profile in the Switch User screen when changing or removing its picture failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update the profile picture'**
+  String get profilePictureFailed;
+
   /// Button to add a new user on the server screen
   ///
   /// In en, this message translates to:
@@ -4870,6 +4900,18 @@ abstract class AppLocalizations {
   /// **'Watch channel live'**
   String get watchChannelLive;
 
+  /// Button label, shown when tuning to a channel whose current program is being recorded, that plays the recording from its beginning instead of the live channel
+  ///
+  /// In en, this message translates to:
+  /// **'Watch from the start'**
+  String get liveTvWatchFromStart;
+
+  /// Message in the prompt shown when tuning to a channel whose current program is being recorded, offering to play the recording from its beginning
+  ///
+  /// In en, this message translates to:
+  /// **'This program is being recorded, so you can watch it from the beginning.'**
+  String get liveTvRecordingFromStartPrompt;
+
   /// Button label to close a dialog
   ///
   /// In en, this message translates to:
@@ -7522,6 +7564,12 @@ abstract class AppLocalizations {
   /// **'Manual (choose formats below)'**
   String get settingsAudioPassthroughModeManual;
 
+  /// Read-only note in Audio settings on iPhone, iPad, Apple TV and Mac, where the system handles passthrough and the app has no passthrough controls
+  ///
+  /// In en, this message translates to:
+  /// **'Your Apple device decides on its own which audio reaches your receiver untouched. DTS and TrueHD are always decoded on the device first.'**
+  String get settingsAudioPassthroughSystemNote;
+
   /// Title of the RAW-vs-IEC passthrough packer selector (Android TV, Media3 engine)
   ///
   /// In en, this message translates to:
@@ -7551,6 +7599,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'App (IEC)'**
   String get settingsAudioPassthroughOutputIecLabel;
+
+  /// Passthrough Output option where the app packs only TrueHD and the system handles every other format (Android TV, Media3 engine)
+  ///
+  /// In en, this message translates to:
+  /// **'App packer for TrueHD only'**
+  String get settingsAudioPassthroughOutputIecTrueHd;
+
+  /// Short value shown on the Passthrough Output setting row when the TrueHD-only app packer is selected
+  ///
+  /// In en, this message translates to:
+  /// **'App (TrueHD only)'**
+  String get settingsAudioPassthroughOutputIecTrueHdLabel;
+
+  /// Hint under the Automatic option in the Passthrough Output picker, saying when to use it
+  ///
+  /// In en, this message translates to:
+  /// **'Works with most TVs and receivers. Start here.'**
+  String get settingsAudioPassthroughOutputPlatformHint;
+
+  /// Hint under the App packer option in the Passthrough Output picker, saying when to use it
+  ///
+  /// In en, this message translates to:
+  /// **'Try this if passthrough is silent or glitchy with Automatic.'**
+  String get settingsAudioPassthroughOutputIecHint;
+
+  /// Hint under the TrueHD-only app packer option in the Passthrough Output picker, saying when to use it
+  ///
+  /// In en, this message translates to:
+  /// **'Try this if TrueHD plays without Atmos on Automatic, but other formats won\'t start with the app packer.'**
+  String get settingsAudioPassthroughOutputIecTrueHdHint;
 
   /// Title of the Linux switch that decodes a passthrough track on the device when the output plays it silently
   ///
@@ -23146,6 +23224,24 @@ abstract class AppLocalizations {
   /// **'Loud (-16 LUFS)'**
   String get loudnessTargetLoud;
 
+  /// Setting for how far ahead a video loads while it plays
+  ///
+  /// In en, this message translates to:
+  /// **'Buffer Ahead'**
+  String get bufferAhead;
+
+  /// Description for the buffer ahead setting
+  ///
+  /// In en, this message translates to:
+  /// **'How far ahead a video loads while it plays. More helps on a weak connection but uses more storage. Live TV and transcoded videos aren\'t affected.'**
+  String get bufferAheadDescription;
+
+  /// Buffer ahead option that loads as much of the video ahead as storage allows
+  ///
+  /// In en, this message translates to:
+  /// **'Whole video'**
+  String get bufferAheadWholeVideo;
+
   /// No description provided for @cadenceTipTitle.
   ///
   /// In en, this message translates to:
@@ -23229,6 +23325,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Prioritize external subtitle files over embedded tracks.'**
   String get preferExternalSubtitlesSubtitle;
+
+  /// Setting that turns subtitles on for a moment after the viewer goes back a few seconds
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles on Short Rewind'**
+  String get rewindSubtitles;
+
+  /// Description for the subtitles on short rewind setting
+  ///
+  /// In en, this message translates to:
+  /// **'With subtitles off, going back 30 seconds or less shows them until playback catches up.'**
+  String get rewindSubtitlesDescription;
 
   /// No description provided for @webDiagnostics.
   ///
@@ -29910,7 +30018,7 @@ abstract class AppLocalizations {
   /// Settings description for the video player choice, listing what the native Apple style player lacks
   ///
   /// In en, this message translates to:
-  /// **'The native Apple style player has no casting, audio delay or PiP button, and its rotation lock is only in Live TV'**
+  /// **'The native Apple style player has no casting or PiP button, and its rotation lock is only in Live TV'**
   String get settingsApplePlayerUiDescription;
 
   /// Option for the regular Moonfin video player on iPhone and iPad
@@ -32500,6 +32608,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Trending This Week'**
   String get siloSectionTrendingThisWeek;
+
+  /// Live TV recordings scope toggle: only recordings the signed-in user asked for
+  ///
+  /// In en, this message translates to:
+  /// **'Mine'**
+  String get recordingsScopeMine;
+
+  /// Live TV recordings scope toggle: every recording on the server
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone'**
+  String get recordingsScopeEveryone;
+
+  /// Title of the list of recordings the signed-in user scheduled
+  ///
+  /// In en, this message translates to:
+  /// **'My Recordings'**
+  String get myRecordings;
+
+  /// Empty state of My Recordings
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings you schedule will show up here.'**
+  String get myRecordingsEmpty;
+
+  /// Action: join a recording another user already scheduled
+  ///
+  /// In en, this message translates to:
+  /// **'Add to My Recordings'**
+  String get addToMyRecordings;
+
+  /// Confirmation after the user adds a recording, or one being scheduled, to their own recordings
+  ///
+  /// In en, this message translates to:
+  /// **'Added to My Recordings'**
+  String get addedToMyRecordings;
+
+  /// Action: join a series recording another user already scheduled
+  ///
+  /// In en, this message translates to:
+  /// **'Add Series to My Recordings'**
+  String get addSeriesToMyRecordings;
+
+  /// Names the other users who are recording this (one other user)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is recording this'**
+  String ownerRecordingOne(String name);
+
+  /// Names the other users who are recording this (two other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} are recording this'**
+  String ownerRecordingTwo(String first, String second);
+
+  /// Names the other users who are recording this (three or more other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, other{{count} other users are recording this}}'**
+  String ownerRecordingMany(int count);
+
+  /// Names the other users also waiting for this incomplete recording (one other user)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is also waiting for this'**
+  String ownerWaitingOne(String name);
+
+  /// Names the other users also waiting for this incomplete recording (two other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} are also waiting for this'**
+  String ownerWaitingTwo(String first, String second);
+
+  /// Names the other users also waiting for this incomplete recording (three or more other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, other{{count} other users are also waiting for this}}'**
+  String ownerWaitingMany(int count);
+
+  /// Warning before cancelling a shared recording (one other user)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} also has this in My Recordings. Cancelling stops it for everyone.'**
+  String sharedCancelOne(String name);
+
+  /// Warning before cancelling a shared recording (two other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} also have this in My Recordings. Cancelling stops it for everyone.'**
+  String sharedCancelTwo(String first, String second);
+
+  /// Warning before cancelling a shared recording (three or more other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, other{{count} other users also have this in My Recordings. Cancelling stops it for everyone.}}'**
+  String sharedCancelMany(int count);
+
+  /// Warning before deleting a shared recording (one other user)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} also has this in My Recordings. Deleting removes it for everyone.'**
+  String sharedDeleteOne(String name);
+
+  /// Warning before deleting a shared recording (two other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} also have this in My Recordings. Deleting removes it for everyone.'**
+  String sharedDeleteTwo(String first, String second);
+
+  /// Warning before deleting a shared recording (three or more other users)
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, other{{count} other users also have this in My Recordings. Deleting removes it for everyone.}}'**
+  String sharedDeleteMany(int count);
+
+  /// Button: do not cancel or delete the shared recording
+  ///
+  /// In en, this message translates to:
+  /// **'Keep'**
+  String get sharedKeep;
+
+  /// Button: cancel a shared recording for all users
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel for Everyone'**
+  String get sharedCancelForEveryone;
+
+  /// Button: delete a shared recording for all users
+  ///
+  /// In en, this message translates to:
+  /// **'Delete for Everyone'**
+  String get sharedDeleteForEveryone;
+
+  /// Warning before changing a series recording other users share
+  ///
+  /// In en, this message translates to:
+  /// **'Other users also record this series. Changes apply to everyone.'**
+  String get sharedSeriesChange;
+
+  /// Button: leave the shared series recording unchanged
+  ///
+  /// In en, this message translates to:
+  /// **'Keep As Is'**
+  String get sharedKeepAsIs;
+
+  /// Button: change a shared series recording for all users
+  ///
+  /// In en, this message translates to:
+  /// **'Change for Everyone'**
+  String get sharedChangeForEveryone;
 }
 
 class _AppLocalizationsDelegate

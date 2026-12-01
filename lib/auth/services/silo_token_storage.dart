@@ -237,7 +237,9 @@ class SiloTokenStorage {
     }
 
     client.session.onTokensChanged = (tokens) {
-      if (!isCurrentLogin()) return;
+      // A refresh that lands after the server was removed must not write
+      // it back as an entry of its own. Ignore earlier logins too.
+      if (_store.getServer(serverId) == null || !isCurrentLogin()) return;
       persistChange(tokens, save(serverId, accountId, tokens)).ignore();
     };
     client.session.onSessionEnded = (_) {

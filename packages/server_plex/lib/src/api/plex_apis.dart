@@ -173,10 +173,29 @@ class PlexUsersApi implements UsersApi {
       enableContentDownloading: root['allowSync'] == true,
       enableContentDeletion: owner && root['allowMediaDeletion'] == true,
       enableSubtitleDownloading: true,
+      // Moonfin doesn't read Plex's per-user DVR access, so recording stays
+      // offered and the server decides.
+      enableLiveTvManagement: true,
     );
     _onPolicy(policy);
     return ServerUser(id: _userId(), policy: policy);
   }
+
+  // Plex keeps profile pictures on plex.tv, which has no supported way to
+  // change one.
+  @override
+  Future<UserImageUpload?> userImageUpload(String userId) async => null;
+
+  @override
+  Future<void> uploadUserImage(
+    String userId, {
+    required List<int> bytes,
+    required String contentType,
+  }) => throw UnsupportedError('Plex profile pictures are set on plex.tv');
+
+  @override
+  Future<void> deleteUserImage(String userId) =>
+      throw UnsupportedError('Plex profile pictures are set on plex.tv');
 
   Future<bool> _owner() async {
     try {

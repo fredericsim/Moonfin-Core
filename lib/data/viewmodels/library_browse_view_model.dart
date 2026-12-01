@@ -108,6 +108,11 @@ class LibraryBrowseViewModel extends ChangeNotifier {
   // library before they can cut a page out, so a page costs about the same
   // whatever its size.
   static const _collapsedPageSize = 300;
+  // Every page of a walk costs a round trip and a slice of the query, which
+  // on a far away server adds up to more than the bytes, so past the first
+  // thousand items the pages get bigger. The small start keeps a jump to an
+  // early letter quick on a slow connection.
+  int get _walkPageSize => _fetchedCount < 1000 ? 300 : 1000;
   // Name and CollectionType come back as default fields, so the library lookup
   // needs none. Asking for the full set makes the server recursively count the
   // whole library before the first item can render.
@@ -131,6 +136,10 @@ class LibraryBrowseViewModel extends ChangeNotifier {
 
   List<AggregatedItem> _items = const [];
 
+  /// What the grid showed when a reload started, kept on screen until the
+  /// reload's first page arrives.
+  List<AggregatedItem> _shownWhileLoading = const [];
+
   // The grid reads this from its item builders, so a search would otherwise
   // rescan and reallocate the whole library several times a frame.
   List<AggregatedItem>? _searchResults;
@@ -142,12 +151,12 @@ class LibraryBrowseViewModel extends ChangeNotifier {
   List<AggregatedItem>? _searchNamesSource;
   List<String> _searchNames = const [];
 
-  List<String> get _foldedNames {
-    if (!identical(_searchNamesSource, _items)) {
+  List<String> _foldedNamesOf(List<AggregatedItem> source) {
+    if (!identical(_searchNamesSource, source)) {
       _searchNames = [
-        for (final item in _items) foldForSearch(_searchTextOf(item)),
+        for (final item in source) foldForSearch(_searchTextOf(item)),
       ];
-      _searchNamesSource = _items;
+      _searchNamesSource = source;
     }
     return _searchNames;
   }
@@ -165,23 +174,26 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       : item.sortName ?? item.name;
 
   List<AggregatedItem> get items {
+    final source = _state == LibraryBrowseState.loading && _items.isEmpty
+        ? _shownWhileLoading
+        : _items;
     // The server folds accents for the searches it answers, so matching here
     // has to as well or the same query finds different things depending on
     // which search box it was typed into.
     final query = foldForSearch(_searchQuery.trim());
-    if (query.isEmpty) return _items;
+    if (query.isEmpty) return source;
     if (_searchResults != null &&
         _searchResultsQuery == query &&
-        identical(_searchResultsSource, _items)) {
+        identical(_searchResultsSource, source)) {
       return _searchResults!;
     }
-    final names = _foldedNames;
+    final names = _foldedNamesOf(source);
     final matches = [
-      for (var i = 0; i < _items.length; i++)
-        if (names[i].contains(query)) _items[i],
+      for (var i = 0; i < source.length; i++)
+        if (names[i].contains(query)) source[i],
     ];
     _searchResults = matches;
-    _searchResultsSource = _items;
+    _searchResultsSource = source;
     _searchResultsQuery = query;
     return matches;
   }
@@ -683,6 +695,15 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     // A scroll page still on its way belongs to the old list, so it shouldn't
     // hold up paging of the new one.
     _loadingMore = false;
+    // The grid keeps showing the last list until the new first page replaces
+    // it, rather than blanking for the round trip. Playlists aren't kept,
+    // since their categories are read again below. A reload started before
+    // the last one landed keeps what is still shown.
+    if (isPlaylistBrowse) {
+      _shownWhileLoading = const [];
+    } else if (_items.isNotEmpty) {
+      _shownWhileLoading = _items;
+    }
     _state = LibraryBrowseState.loading;
     _items = const [];
     _totalCount = 0;
@@ -794,8 +815,10 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       }
       if (generation != _listGeneration) return;
       _state = LibraryBrowseState.ready;
+      _shownWhileLoading = const [];
     } catch (e) {
       if (generation != _listGeneration) return;
+      _shownWhileLoading = const [];
       _error = e;
       _isNetworkError = isNetworkException(e);
       _state = LibraryBrowseState.error;
@@ -814,7 +837,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     if (!stillWanted()) return;
     while (hasMore) {
       final fetchedBefore = _fetchedCount;
-      await loadMore(pageSizeOverride: 300);
+      await loadMore(pageSizeOverride: _walkPageSize);
       if (!stillWanted()) return;
       if (_fetchedCount == fetchedBefore) break;
     }
@@ -859,7 +882,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
           if (!stillWanted()) return false;
         }
         final fetchedBefore = _fetchedCount;
-        await loadMore(pageSizeOverride: 300, notify: false);
+        await loadMore(pageSizeOverride: _walkPageSize, notify: false);
         if (_fetchedCount == fetchedBefore) break;
       }
     } finally {
@@ -1069,21 +1092,24 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       sortBy = 'SortName';
     }
 
-    // Counting runs the collapsed query a second time, so later pages reuse
-    // the first page's total. Plex and Silo don't collapse, and a merged
-    // browse and the rating sort page their own way, so those keep the usual
-    // paging.
-    final collapsedBrowse =
-        collapseBoxSets == true &&
+    // Counting runs the whole query a second time. A collapsed browse pays
+    // that on every page, and a walk through the whole list pays it dozens of
+    // times, so those reuse the first page's total. A page the viewer scrolls
+    // to still counts, which keeps the total current. Plex and Silo page their
+    // own way, and so do a merged browse, the rating sort and the artist lists.
+    final countsOnce =
+        (collapseBoxSets == true || pageSizeOverride != null) &&
         !isMergedBrowse &&
+        !isAlbumArtistBrowse &&
+        !isArtistBrowse &&
         _sortBy != LibrarySortBy.myRating &&
         (_client.serverType == ServerType.jellyfin ||
             _client.serverType == ServerType.emby);
-    if (collapsedBrowse && pageSizeOverride == null) {
+    if (countsOnce && pageSizeOverride == null) {
       pageSize = _collapsedPageSize;
     }
     final skipTotalCount =
-        collapsedBrowse && startIndex > 0 && _serverTotalCount != null;
+        countsOnce && startIndex > 0 && _serverTotalCount != null;
 
     // Plain directories come in full with the first page and everything else
     // follows by name.
