@@ -284,7 +284,8 @@ class ConnectivityService extends ChangeNotifier {
       _retryAttempt = 0;
       _retryTimer?.cancel();
       _retryTimer = null;
-    } else if (_isOnline) {
+    } else {
+      // A local server or LAN can recover without a platform network event.
       _scheduleRetry();
     }
     notifyListeners();
@@ -295,7 +296,7 @@ class ConnectivityService extends ChangeNotifier {
     final delay = _retryBase * (1 << _retryAttempt);
     _retryTimer = Timer(delay < _retryCap ? delay : _retryCap, () {
       _retryTimer = null;
-      if (!_isOnline || _serverReachable) return;
+      if (_serverReachable) return;
       if (_retryAttempt < 6) _retryAttempt++;
       _checkServerReachability().then((_) {
         if (_serverReachable) _triggerSync();

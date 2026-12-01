@@ -195,16 +195,25 @@ void main() {
     expect(service.canReachServer, isTrue);
   });
 
-  test('stays offline without retrying when nothing answers', () async {
-    failuresLeft = 99;
+  test('recovers after failed probes with no network reported', () async {
+    answer = HttpStatus.serviceUnavailable;
     final service = serviceOnline(online: false);
     addTearDown(service.dispose);
 
     await service.recheckNow();
     expect(service.canReachServer, isFalse);
-
-    await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(probes, 2);
+
+    // The local server comes back without an OS connectivity event or a
+    // manual recheck. Background retries must restore browsing on their own.
+    answer = HttpStatus.ok;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(service.canReachServer, isTrue);
+    expect(probes, 3);
+
+    // A successful probe cancels further retries.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(probes, 3);
   });
 
   test('reaches a server that answers with no network reported', () async {

@@ -661,7 +661,9 @@ class MediaKitPlayerBackend extends PlayerBackend
             path.endsWith('.m3u8')
         ? 0
         : bufferAheadSeconds(_prefs.get(UserPreferences.bufferAhead));
-    if (seconds == _appliedBufferAhead) return false;
+    // The byte budget depends on this source's bitrate and current free
+    // space, even when the selected duration did not change between videos.
+    if (seconds == 0 && _appliedBufferAhead == 0) return false;
     final defaults = _mpvCacheDefaults ??= {
       for (final key in _bufferAheadKeys)
         key: await _tryNativeGetProperty(native, key) ?? '',
