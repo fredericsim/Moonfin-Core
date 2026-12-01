@@ -1,0 +1,143 @@
+# TV browser client
+
+The TV browser client is a lightweight Jellyfin frontend independent of Flutter.
+It uses buildless ES5 JavaScript, XMLHttpRequest, system fonts and ordinary HTML
+controls. It does not require WebAssembly, a service worker, an app-store account,
+or a TV developer-mode installation. No new backend service is needed.
+
+## Opening it
+
+With the usual Moonbase deployment, open:
+
+```text
+https://your-server/Moonfin/Web/tv/index.html
+```
+
+The main web entry redirects recognizable TV user agents before loading Flutter.
+You can also open the normal entry with `?tv=1`. `?tv=0` opens the full app and
+remembers that choice for the browser session. The TV footer links to the full app.
+The dedicated TV URL always works without user-agent detection.
+
+The page reads `../config.json`, including `brandingName`, `defaultServerUrl` and
+`forcedServerUrl`. In plugin deployments it can infer the Jellyfin server from the
+`/Moonfin/Web/` prefix, preserving a Jellyfin base path. A standalone static preview
+asks for the server address. A forced server hides the server-change action.
+
+## Signing in
+
+- **Phone sign-in:** enable Jellyfin Quick Connect. On the TV choose **Sign in with
+  your phone**. Sign in on the phone using Moonfin or Jellyfin, open the account
+  menu's **Quick Connect** action, and approve the six-character TV code. Existing
+  phone Google/OIDC sign-in can be used to get that authenticated session; the TV
+  itself does not run OAuth redirects.
+- **Password:** choose **Use a password** to authenticate a Jellyfin account.
+- **Remember me:** optional. The client stores only its own server-scoped access
+  token, user ID and display name, never the password. Sign out invalidates the
+  current TV session and removes its saved login. Expired sessions return to login.
+
+The API endpoint must be accessible from the browser. Keep HTTPS server URLs on an
+HTTPS page. A different server origin needs Jellyfin CORS support, and a proxy
+must let the TV reach Jellyfin API requests without an interactive browser-only
+login wall. Google sign-in is not added to other clients by this frontend.
+
+## Browsing and remote controls
+
+Home includes Continue watching, Up next, recent movies and recent series. Library
+shortcuts and search use pages of 24 items. Series open their seasons and episodes.
+Title details include resume/start-over, audio/subtitle selection and quality.
+
+- Arrow keys move between visible controls; focused controls have a yellow outline.
+- OK/Enter activates buttons. Up/down move between form fields; left/right edit
+  text. On a dropdown, arrows navigate to other controls until you press OK to
+  choose a value. While choosing, arrows change the value, OK confirms, and Back
+  restores the previous value without leaving the title screen.
+- Back/Escape, Samsung Return (`10009`) and LG Back (`461`) return to the previous
+  screen. During playback they stop the movie first.
+- Media play/pause/stop/rewind/fast-forward keys are handled when the browser
+  delivers them. When playback controls are hidden, left/right seek 30 seconds.
+- The controls include pause/play, seek, fullscreen and stop. Fullscreen is
+  best-effort because some TV browsers reserve it. Stop, Back, playback errors
+  and completion exit the player's standard, WebKit or Mozilla fullscreen before
+  hiding/unloading it, including native WebKit video fullscreen. An unrelated
+  fullscreen element is left alone.
+
+## Playback contract and limits
+
+Playback is negotiated with Jellyfin's `PlaybackInfo` API. The direct-play profile
+is intentionally limited to MP4/M4V, 8-bit H.264 up to level 4.1, SDR, and stereo
+AAC/MP3. Quality choices cap bitrate and resolution at 1080p/8 Mbps, 720p/4 Mbps,
+or 480p/2 Mbps. Unsupported files use a server-negotiated H.264/AAC HLS stream.
+**Compatibility playback** disables direct play/stream copy to request conversion.
+The user's Jellyfin account must allow the required transcoding, and the server
+must have working FFmpeg/encoding resources.
+
+Tizen/webOS and Safari use native HLS where available. Chromium uses the existing
+locally hosted hls.js dependency when needed; it is loaded only for HLS playback.
+Native-HLS TVs never need that script. Text VTT subtitles can be external tracks;
+other supported subtitle formats are negotiated for server burning. Selected
+tracks are requested before playback.
+
+Track choices are pinned to the media source shown in title details. If those
+details omit sources, the client discovers one before playback negotiation. An
+explicit audio selection requests a server-remuxed/converted stream rather than
+playing the unmodified file; video/audio stream copy remains allowed unless
+Compatibility playback is enabled. External subtitle loading uses anonymous CORS
+mode on the video element, so another server origin must also allow CORS for its
+media and subtitle responses.
+
+The profile also rejects direct playback of secondary audio, including when
+**Default audio** resolves to the user's preferred track on the server. The server
+then supplies that track in a remuxed/converted stream. On stop, the open detail
+screen updates its resume position immediately while keeping quality and track
+choices. Restart begins at zero, completion clears the resume point, and cancelling
+before playback starts preserves the original position.
+
+Playback start, pause, seeks, periodic progress and stop are reported to Jellyfin.
+Stopping/error/cancellation tears down the video and releases the associated
+transcode session. Tab close sends a best-effort stopped beacon; a browser crash
+cannot guarantee delivery. Stream and image URLs use query tokens because native
+media elements cannot set authorization headers. The TV page sends no referrer.
+Server-provided media URLs are restricted to the configured Jellyfin server.
+
+This first version targets movies and episodic video. It does not claim universal
+TV support: old TLS stores, broken HTML video/HLS implementations and browser
+memory limits still need testing on real hardware. ES5 parsing checks do not prove
+that a particular TV can decode a stream. Native TV app playback APIs are not
+available simply by visiting this page.
+
+## Building and deploying
+
+The existing `flutter build web` copies `web/tv/` and `web/tv-router.js` into its
+output, even though the TV client does not run Flutter. `build-web-plugin.sh` syncs
+those assets with the rest of the frontend. Use the existing Fredflix NAS deployment
+workflow to publish; no separate Sites project or hosting is required.
+
+For a local UI preview:
+
+```sh
+python3 -m http.server 8080 --directory web
+```
+
+Open `http://localhost:8080/tv/index.html`. Enter an accessible Jellyfin server
+address. If browser CORS rules prevent a local preview from accessing the server,
+test from a deployment served by the Jellyfin origin instead.
+
+## Verification
+
+The automated suite requires Node 22+ and an installed Google Chrome. Test-only
+dependencies stay under `test/tv-browser/`; the frontend has no npm runtime deps.
+
+```sh
+npm ci --prefix test/tv-browser --ignore-scripts
+npm test --prefix test/tv-browser
+```
+
+Set `CHROME_EXECUTABLE` if Chrome is not at the standard macOS path or
+`/usr/bin/google-chrome` on Linux. CI runs the suite in the existing web check.
+The tests use a simulated Jellyfin API and simulated media events, covering ES5
+syntax, routing, authentication, browsing, focus, cancellation, playback negotiation,
+reports, cleanup and session expiry. A separate smoke test records a short H.264
+MP4 locally and verifies decoding and position reporting with the real HTML video
+element. The generated `.context/tv-browser-preview.png`
+uses fixture titles and artwork, not a live library. Actual decoding and TV remote
+key delivery require a physical-device playback test.

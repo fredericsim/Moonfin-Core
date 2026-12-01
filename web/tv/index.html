@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1018">
+  <meta name="referrer" content="no-referrer">
+  <title>Moonfin TV</title>
+  <link rel="icon" href="../favicon.png">
+  <link rel="stylesheet" href="tv.css">
+</head>
+<body>
+  <header id="header">
+    <a id="brand" class="brand" href="#home" aria-label="Home">Moonfin <span>TV</span></a>
+    <nav id="navigation" aria-label="Main navigation"></nav>
+    <span id="account"></span>
+  </header>
+  <main id="main" tabindex="-1"><div class="welcome"><p class="eyebrow">MADE FOR THE BIG SCREEN</p><h1>Your library. Your remote.</h1><p>Connecting to your server…</p></div></main>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <footer id="footer"><span>Arrow keys to move &nbsp; · &nbsp; OK to select &nbsp; · &nbsp; Back to return</span><a href="../?tv=0">Open full Moonfin</a></footer>
+  <section id="player" role="dialog" aria-modal="true" aria-label="Video player" hidden>
+    <video id="video" crossorigin="anonymous" playsinline webkit-playsinline preload="metadata"></video>
+    <div id="player-panel">
+      <p id="player-state" role="status" aria-live="polite"></p>
+      <h2 id="player-title"></h2>
+      <div class="timeline"><div id="timeline-progress"></div></div>
+      <p id="player-time">0:00</p>
+      <div class="actions" id="player-actions">
+        <button id="toggle-play" type="button">Pause</button>
+        <button id="seek-back" type="button">Back 30s</button>
+        <button id="seek-forward" type="button">Forward 30s</button>
+        <button id="fullscreen" type="button">Full screen</button>
+        <button id="stop-playback" type="button">Stop</button>
+      </div>
+      <p class="muted">Left / right to seek when controls are hidden. Back stops playback.</p>
+    </div>
+  </section>
+  <noscript><p class="welcome">JavaScript is needed to connect to your Jellyfin library.</p></noscript>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

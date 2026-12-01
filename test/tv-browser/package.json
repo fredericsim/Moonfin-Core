@@ -1,0 +1,11 @@
+{
+  "name": "moonfin-tv-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test browser.test.cjs"
+  },
+  "devDependencies": {
+    "acorn": "8.15.0",
+    "playwright": "1.65.1"
+  }
+}
