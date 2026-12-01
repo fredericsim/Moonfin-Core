@@ -95,8 +95,10 @@ before playback starts preserves the original position.
 Playback start, pause, seeks, periodic progress and stop are reported to Jellyfin.
 Stopping/error/cancellation tears down the video and releases the associated
 transcode session. Tab close sends a best-effort stopped beacon; a browser crash
-cannot guarantee delivery. Stream and image URLs use query tokens because native
-media elements cannot set authorization headers. The TV page sends no referrer.
+cannot guarantee delivery. Stream, subtitle and image URLs, and stop beacons use
+Jellyfin's `ApiKey` query parameter, which also works with legacy authorization
+disabled. Native media elements cannot set authorization headers. The TV page sends
+no referrer.
 Server-provided media URLs are restricted to the configured Jellyfin server.
 
 This first version targets movies and episodic video. It does not claim universal

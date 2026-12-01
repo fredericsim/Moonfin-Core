@@ -56,8 +56,13 @@ function handler(req, res) {
       const content = fs.readFileSync(file);
       res.end(relative === 'index.html' ? content.toString().replace('$FLUTTER_BASE_HREF', '/Moonfin/Web/') : content); return;
     }
-    if (!req.headers.authorization?.includes(token) && url.searchParams.get('api_key') !== token) { json(res, {}, 401); return; }
+    // Jellyfin with legacy authorization disabled accepts ApiKey, not api_key.
+    if (!req.headers.authorization?.includes(token) && url.searchParams.get('ApiKey') !== token) { json(res, {}, 401); return; }
     if (fixture.expired && req.method === 'GET') { json(res, {}, 401); return; }
+    if (url.pathname === '/Videos/movie-1/master.m3u8') {
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\nmain.m3u8?' + url.searchParams + '\n'); return;
+    }
     if (/\/Videos\/[^/]+\/stream$/.test(url.pathname) && fixture.video) {
       const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
       const start = range ? Number(range[1]) : 0, end = range && range[2] ? Number(range[2]) : fixture.video.length - 1;
@@ -88,7 +93,7 @@ function handler(req, res) {
       const subtitle = scoped ? body.SubtitleStreamIndex ?? -1 : -1;
       const secondaryRestricted = body?.DeviceProfile?.CodecProfiles?.some(profile => profile.Type === 'VideoAudio' && (!profile.Codec || profile.Codec.split(',').includes(fixture.defaultAudioCodec || 'aac')) && profile.Conditions?.some(condition => condition.Property === 'IsSecondaryAudio' && condition.Condition === 'Equals' && condition.Value === 'false'));
       const direct = body?.EnableDirectPlay !== false && (!body?.DeviceProfile?.DirectPlayProfiles || body.DeviceProfile.DirectPlayProfiles.length > 0) && !(audio !== 1 && secondaryRestricted);
-      const params = new URLSearchParams({ api_key: 'old', PlaySessionId: 'transcode-session', AudioStreamIndex: String(audio), SubtitleStreamIndex: String(subtitle) });
+      const params = new URLSearchParams({ ApiKey: 'old', PlaySessionId: 'transcode-session', AudioStreamIndex: String(audio), SubtitleStreamIndex: String(subtitle) });
       const streams = subtitle === 2 ? [{ Type: 'Subtitle', Index: 2, DeliveryMethod: 'External', DeliveryUrl: '/Videos/movie-1/source/Subtitles/2/0/Stream.vtt', Language: 'en' }] : [];
       const data = { PlaySessionId: direct ? 'direct-session' : 'transcode-session', MediaSources: [{ Id: 'source', SupportsDirectPlay: direct, TranscodingUrl: '/Videos/movie-1/master.m3u8?' + params, MediaStreams: streams, DefaultAudioStreamIndex: audio }] };
       setTimeout(() => json(res, data), fixture.playbackDelay || 0); return;
@@ -376,8 +381,8 @@ test('server URLs retain base paths and reject credentials, queries and non-HTTP
 });
 test('stream authentication stays on the server and replaces all existing token parameters', () => {
   const value = C.mediaUrl('https://server.example/jellyfin', '/Videos/id/master.m3u8?token=old&api_key=old2&ApiKey=old3&x=1', 'new token');
-  assert.equal(value, 'https://server.example/jellyfin/Videos/id/master.m3u8?x=1&api_key=new%20token');
-  assert.equal(C.mediaUrl('https://server.example/jellyfin', '/jellyfin/Videos/id/stream', 'new'), 'https://server.example/jellyfin/Videos/id/stream?api_key=new');
+  assert.equal(value, 'https://server.example/jellyfin/Videos/id/master.m3u8?x=1&ApiKey=new%20token');
+  assert.equal(C.mediaUrl('https://server.example/jellyfin', '/jellyfin/Videos/id/stream', 'new'), 'https://server.example/jellyfin/Videos/id/stream?ApiKey=new');
   for (const value of ['https://evil.example/video', '//evil.example/video', 'javascript:alert(1)', '/a/../video', '\\evil.example\\video', 'https://server.example/outside/video']) { assert.throws(() => C.mediaUrl('https://server.example/jellyfin', value, token)); }
 });
 test('negotiation restricts direct playback, negotiates HLS and honors compatibility and selected tracks', () => {
@@ -510,6 +515,39 @@ test('failed playback offers a real transcode retry and sends its own stopped se
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.waitForTimeout(30);
   assert.equal(fixture.requests.some(req => req.path === '/Videos/ActiveEncodings' && req.method === 'DELETE' && req.query.playSessionId === 'transcode-session'), true);
+});
+test('native HLS, artwork and subtitles authenticate with legacy authorization disabled', async () => {
+  await login(); await detail();
+  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1);
+  // The legacy media shim doesn't fetch video. Exercise its actual assigned
+  // URLs without Authorization headers, just like native media requests.
+  const result = await page.evaluate(async () => {
+    function getStatus(url) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest(); xhr.open('GET', url);
+        xhr.onload = () => resolve(xhr.status); xhr.onerror = reject; xhr.send();
+      });
+    }
+    const urls = [document.getElementById('video').src, document.querySelector('#video track').src, document.querySelector('.detail-art img').src];
+    const resources = await Promise.all(urls.map(async url => ({status:await getStatus(url), key:new URL(url).searchParams.get('ApiKey')})));
+    const url = new URL(document.getElementById('video').src);
+    url.searchParams.delete('ApiKey'); url.searchParams.set('api_key', 'fixture-token');
+    return {resources, legacyStatus:await getStatus(url)};
+  });
+  assert.deepEqual(result.resources, Array.from({ length:3 }, () => ({status:200,key:token})));
+  assert.equal(result.legacyStatus, 401);
+});
+test('tab-close stop beacon authenticates with legacy authorization disabled', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  const stopped = await waitRequest('/Sessions/Playing/Stopped', 'POST');
+  assert.equal(stopped.auth, undefined);
+  assert.equal(stopped.query.ApiKey, token);
+  assert.equal(stopped.body.ItemId, movie.Id);
 });
 test('cancelling a pending playback request cannot reopen the player', async () => {
   fixture.playbackDelay = 200; await login(); await detail();
