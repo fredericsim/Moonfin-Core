@@ -262,7 +262,6 @@ class _AppleTvPlayerHostScreenState extends State<AppleTvPlayerHostScreen>
           _prompts?.onPositionTick(position, manager.state.duration);
         }
         _syncCinemaSkip();
-        _rewindSubtitles?.onPosition(position);
       });
     }
     try {
@@ -1776,7 +1775,6 @@ class _AppleTvPlayerHostScreenState extends State<AppleTvPlayerHostScreen>
 
   void _onQueueChanged() {
     _lastMarkedPlayedItemId = null;
-    _rewindSubtitles?.reset();
     _closeEpisodeBrowser(hideNative: true);
     _prompts?.onQueueChanged();
     _syncCinemaSkip();

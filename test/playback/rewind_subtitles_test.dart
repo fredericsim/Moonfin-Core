@@ -313,6 +313,94 @@ void main() {
       expect(saved, isEmpty);
     });
 
+    for (final reopen in [false, true]) {
+      test('cleans up without screen ticks, reopened=$reopen', () async {
+        final (manager, backend, saved) = await _playing();
+        addTearDown(manager.dispose);
+
+        // The screen can go away after starting the rewind. Only the
+        // playback manager's position stream continues in the mini player.
+        RewindSubtitles(
+          manager,
+          prefs,
+        ).onSeek(_at(10, 0), _at(9, 50), streams: _streams);
+        await pumpEventQueue();
+        expect(manager.subtitleStreamIndex, 3);
+        manager.state.setPosition(_at(9, 51));
+        await pumpEventQueue();
+
+        if (reopen) {
+          // Reopening creates a fresh screen controller before catch-up.
+          RewindSubtitles(manager, prefs);
+        }
+        manager.state.setPosition(_at(10, 0));
+        await pumpEventQueue();
+
+        expect(manager.subtitleStreamIndex, -1);
+        expect(manager.briefSubtitleShowing, isFalse);
+        expect(backend.disableCalls, 1);
+        expect(saved, isEmpty);
+      });
+    }
+
+    test('queue edits keep cleanup for the current item', () async {
+      final (manager, backend, _) = await _playing();
+      addTearDown(manager.dispose);
+      RewindSubtitles(
+        manager,
+        prefs,
+      ).onSeek(_at(10, 0), _at(9, 50), streams: _streams);
+      await pumpEventQueue();
+      manager.state.setPosition(_at(9, 51));
+      manager.queueService.addToQueue({'Id': 'next', 'Type': 'Movie'});
+      await pumpEventQueue();
+      manager.state.setPosition(_at(10, 0));
+      await pumpEventQueue();
+
+      expect(manager.subtitleStreamIndex, -1);
+      expect(backend.disableCalls, 1);
+    });
+
+    test('new items release the old rewind cleanup', () async {
+      final (manager, backend, _) = await _playing();
+      addTearDown(manager.dispose);
+      RewindSubtitles(
+        manager,
+        prefs,
+      ).onSeek(_at(10, 0), _at(9, 50), streams: _streams);
+      await pumpEventQueue();
+      manager.state.setPosition(_at(9, 51));
+      await pumpEventQueue();
+      manager.queueService.setQueue([
+        {'Id': 'next', 'Type': 'Movie'},
+      ]);
+      await pumpEventQueue();
+      await manager.showSubtitleBriefly(4);
+      manager.state.setPosition(_at(10, 0));
+      await pumpEventQueue();
+
+      expect(manager.subtitleStreamIndex, 4);
+      expect(backend.disableCalls, 0);
+    });
+
+    test('automatic cleanup preserves a manual subtitle selection', () async {
+      final (manager, backend, _) = await _playing();
+      addTearDown(manager.dispose);
+      RewindSubtitles(
+        manager,
+        prefs,
+      ).onSeek(_at(10, 0), _at(9, 50), streams: _streams);
+      await pumpEventQueue();
+      manager.state.setPosition(_at(9, 51));
+      await pumpEventQueue();
+      await manager.changeSubtitleTrack(4);
+      manager.state.setPosition(_at(10, 0));
+      await pumpEventQueue();
+
+      expect(manager.subtitleStreamIndex, 4);
+      expect(backend.disableCalls, 0);
+    });
+
     test('ends when the viewer skips past where it started', () async {
       final (manager, _, _) = await _playing();
       addTearDown(manager.dispose);

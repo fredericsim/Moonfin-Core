@@ -19,6 +19,8 @@ class RewindSubtitles {
 
   Duration? _until;
   bool _rewound = false;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<void>? _queueSub;
 
   /// Called for every seek the viewer makes. [preferredIndex] is a track to
   /// try first, like one they turned off a moment ago.
@@ -42,6 +44,16 @@ class RewindSubtitles {
     if (index == null) return;
     _until = from;
     _rewound = false;
+    // Playback continues after the full player is minimized. Keep cleanup
+    // with the active rewind rather than the screen's position listener.
+    _positionSub = _manager.state.positionStream.listen(
+      onPosition,
+      onDone: reset,
+    );
+    final item = _manager.queueService.currentItem;
+    _queueSub = _manager.queueService.queueChangedStream.listen((_) {
+      if (!identical(_manager.queueService.currentItem, item)) reset();
+    }, onDone: reset);
     unawaited(
       _manager.showSubtitleBriefly(index).then((_) => onChanged?.call()),
     );
@@ -60,15 +72,22 @@ class RewindSubtitles {
   }
 
   /// For a new item, whose tracks have nothing to do with the last one's.
-  void reset() => _until = null;
+  void reset() {
+    _until = null;
+    _rewound = false;
+    unawaited(_positionSub?.cancel());
+    _positionSub = null;
+    unawaited(_queueSub?.cancel());
+    _queueSub = null;
+  }
 
   // The viewer picked a track or turned subtitles off themselves.
   void _dropIfTakenOver() {
-    if (_until != null && !_manager.briefSubtitleShowing) _until = null;
+    if (_until != null && !_manager.briefSubtitleShowing) reset();
   }
 
   void _end() {
-    _until = null;
+    reset();
     unawaited(_manager.endBriefSubtitle().then((_) => onChanged?.call()));
   }
 
