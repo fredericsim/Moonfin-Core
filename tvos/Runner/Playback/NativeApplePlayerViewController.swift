@@ -87,12 +87,13 @@ final class NativeApplePlayerViewController: UIViewController {
     var onSkipSegmentSelect: (() -> Void)?
     /// Sends remote Skip actions back to Dart.
     var onCinemaSkipAction: ((String, Int) -> Void)?
-    /// Fires with the target after a scrub or a direct jump the user made.
-    /// Carrying the position lets the host hand it to SyncPlay, which is the
-    /// only way a seek made on this player reaches the rest of the group.
-    var onUserSeek: ((Int) -> Void)?
+    /// Fires with the target and the starting point after a scrub or a direct
+    /// jump the user made. Carrying the target lets the host hand it to
+    /// SyncPlay, which is the only way a seek made on this player reaches the
+    /// rest of the group.
+    var onUserSeek: ((_ toMs: Int, _ fromMs: Int) -> Void)?
     var onSearchSubtitles: (() -> Void)?
-    var onSubtitleDelayChanged: ((Int) -> Void)?
+    var onDelaysChanged: (() -> Void)?
     var onDownloadSubtitle: ((String) -> Void)?
     var onSyncplayLeave: (() -> Void)?
     var onSyncplayIgnoreWait: ((Bool) -> Void)?
@@ -116,7 +117,8 @@ final class NativeApplePlayerViewController: UIViewController {
     private var updateTimer: Timer?
     private var lastShowAt: TimeInterval = 0
     private var osdDismissed = false
-    private weak var subtitleDelayPanel: SubtitleDelayPanelViewController?
+    private weak var delayPanel: SubtitleDelayPanelViewController?
+    private var audioDelayTimer: Timer?
     private var subtitlesRaised = false
 
     private var skipForwardMs = 30000
@@ -1569,6 +1571,10 @@ final class NativeApplePlayerViewController: UIViewController {
         audioTracks = parseTracks(args["audioTracks"])
         subtitleTracks = parseTracks(args["subtitleTracks"])
         subtitleControls = (args["subtitleControls"] as? [String: Any]) ?? [:]
+        let remoteSubtitles = NowPlayingSubtitleTrack.parse(args["subtitleTracks"])
+        player.nowPlaying.setSubtitleTracks(
+            remoteSubtitles.tracks, selected: remoteSubtitles.selected,
+            languages: (subtitleControls["languages"] as? [String]) ?? [])
         streamInfoSections = (args["streamInfoSections"] as? [[String: Any]]) ?? []
         streamInfoTitle =
             (args["streamInfoTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -2920,9 +2926,10 @@ final class NativeApplePlayerViewController: UIViewController {
         scrubFrozenMs = target
         scrubCommitId += 1
         let commitId = scrubCommitId
+        let fromMs = Int(player.currentTime * 1000)
         // A party moves the room, and the room moves this player.
         if party == nil { player.seek(to: Double(target) / 1000.0) }
-        onUserSeek?(target)
+        onUserSeek?(target, fromMs)
         renderProgress()
         updateTrickplay()
         scrubConvergeDeadline = ProcessInfo.processInfo.systemUptime + 2.0
@@ -2996,16 +3003,18 @@ final class NativeApplePlayerViewController: UIViewController {
         let target = min(
             range.upperBound,
             max(range.lowerBound, player.currentTime + Double(deltaMs) / 1000.0))
+        let fromMs = Int(player.currentTime * 1000)
         player.seek(to: target)
-        onUserSeek?(Int((target * 1000).rounded()))
+        onUserSeek?(Int((target * 1000).rounded()), fromMs)
     }
 
     private func seekDirect(toMs ms: Int) {
         abandonScrubSession()
         let durationMs = Int(player.duration * 1000)
         let clamped = durationMs > 0 ? min(durationMs, max(0, ms)) : max(0, ms)
+        let fromMs = Int(player.currentTime * 1000)
         if party == nil { player.seek(to: Double(clamped) / 1000.0) }
-        onUserSeek?(clamped)
+        onUserSeek?(clamped, fromMs)
     }
 
     func seekFromHost(toSeconds seconds: TimeInterval) {
@@ -3307,6 +3316,12 @@ final class NativeApplePlayerViewController: UIViewController {
                     self?.onSelectAudio?(track.index)
                 })
         }
+        let delayLabel = subtitleText("audioDelayLabel")
+        if !delayLabel.isEmpty {
+            sheet.addAction(self.makePlayerAction(title: delayLabel + "…", style: .default) {
+                [weak self] _ in self?.presentAudioDelayPanel(label: delayLabel)
+            })
+        }
         sheet.addAction(self.makePlayerAction(title: "Cancel", style: .cancel))
         presentSheet(sheet, from: .audio)
     }
@@ -3363,6 +3378,19 @@ final class NativeApplePlayerViewController: UIViewController {
         presentSheet(sheet, from: .subtitles)
     }
 
+    /// Applies a subtitle choice from a system remote, where -1 turns both
+    /// slots off. Returns false once the player is gone. A player hidden
+    /// behind the guide keeps playing, so it takes the choice too.
+    func selectSubtitleFromRemote(_ index: Int) -> Bool {
+        guard viewIfLoaded?.window != nil || keepsPlayingWhileHidden, !isBeingDismissed
+        else { return false }
+        selectSubtitle(index, secondary: false)
+        if index < 0 {
+            selectSubtitle(-1, secondary: true)
+        }
+        return true
+    }
+
     private func selectSubtitle(_ index: Int, secondary: Bool) {
         if secondary {
             onSubtitleAction?(["event": "selectSecondarySubtitle", "index": index])
@@ -3386,7 +3414,7 @@ final class NativeApplePlayerViewController: UIViewController {
                 self?.applySubtitleDelay(seconds, secondary: secondary) ?? seconds
             })
         panel.onClosed = { [weak self] in self?.showOsd() }
-        subtitleDelayPanel = panel
+        delayPanel = panel
         hideOsd()
         presentPanel(panel)
         if !isLive {
@@ -3395,7 +3423,7 @@ final class NativeApplePlayerViewController: UIViewController {
     }
 
     func showSubtitleCues(_ args: [String: Any]) {
-        guard let panel = subtitleDelayPanel,
+        guard let panel = delayPanel,
             panel.secondary == (args["secondary"] as? Bool ?? false)
         else { return }
         panel.setCues(
@@ -3419,8 +3447,43 @@ final class NativeApplePlayerViewController: UIViewController {
             return bounded
         }
         player.setSubtitleDelay(rounded)
-        onSubtitleDelayChanged?(Int((rounded * 1000).rounded()))
+        onDelaysChanged?()
         return rounded
+    }
+
+    private func presentAudioDelayPanel(label: String) {
+        let panel = SubtitleDelayPanelViewController(
+            secondary: false,
+            label: label,
+            resetTitle: subtitleText("reset"),
+            delay: player.audioDelaySeconds,
+            accent: themeAccent,
+            showsTimeline: false,
+            position: { 0 },
+            applyDelay: { [weak self] seconds in
+                // The engine carries 2 s either way.
+                let bounded = min(max((seconds * 10).rounded() / 10, -2), 2)
+                self?.scheduleAudioDelay(bounded)
+                return bounded
+            })
+        panel.onClosed = { [weak self] in self?.showOsd() }
+        delayPanel = panel
+        hideOsd()
+        presentPanel(panel)
+    }
+
+    /// Each change re-cuts the stream at the playhead, so a run of presses is
+    /// applied once.
+    private func scheduleAudioDelay(_ seconds: TimeInterval) {
+        audioDelayTimer?.invalidate()
+        audioDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) {
+            [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.setAudioDelay(seconds)
+                self.onDelaysChanged?()
+            }
+        }
     }
 
     private func presentSubtitleAppearanceMenu(field: String) {
@@ -4002,7 +4065,7 @@ final class NativeApplePlayerViewController: UIViewController {
         pausedWithDescription = describing
 
         let shouldShow =
-            !cinemaSkipActive && !osdDismissed && !nextUpVisible && subtitleDelayPanel == nil
+            !cinemaSkipActive && !osdDismissed && !nextUpVisible && delayPanel == nil
             && ((isPaused() && pauseOverview == nil) || scrubTargetMs != nil || scrubFrozenMs != nil
                 || (CACurrentMediaTime() - lastShowAt < 4.0))
         updateSubtitleLoadingPill(osdShown: shouldShow)
@@ -5521,7 +5584,7 @@ private final class SubtitleDelayPanelViewController: UIViewController, RemotePl
     /// An empty list means the track has no lines to show, such as an image one.
     func setCues(_ cues: [SubtitleTimelineView.Cue]) {
         timeline.cues = cues
-        timeline.isHidden = cues.isEmpty
+        timeline.isHidden = !showsTimeline || cues.isEmpty
         tick()
     }
 

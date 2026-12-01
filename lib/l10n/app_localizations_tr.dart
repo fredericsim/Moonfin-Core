@@ -69,32 +69,32 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get absApiKey => 'API Key';
+  String get absApiKey => 'API Anahtarı';
 
   @override
   String get absApiKeyHint =>
-      'Make one in Audiobookshelf under Settings > API Keys, then paste it here.';
+      'Audiobookshelf\'te Ayarlar > API Anahtarları bölümünden bir anahtar oluşturun, ardından buraya yapıştırın.';
 
   @override
   String get absOpenId => 'OpenID';
 
   @override
   String get absOpenIdIntro =>
-      'Sign in on your server\'s sign-in page in the browser. Moonfin finishes signing in once the page sends you back.';
+      'Tarayıcıda sunucunuzun oturum açma sayfasından oturum açın. Sayfa sizi geri yönlendirdiğinde Moonfin oturum açma işlemini tamamlar.';
 
   @override
   String get absOpenIdWaiting =>
-      'Finish signing in on the page that opened in your browser.';
+      'Tarayıcınızda açılan sayfada oturum açma işlemini tamamlayın.';
 
   @override
-  String get absOpenIdOpen => 'Open Sign-in Page';
+  String get absOpenIdOpen => 'Oturum Açma Sayfasını Aç';
 
   @override
-  String get absOpenIdOpenAgain => 'Open It Again';
+  String get absOpenIdOpenAgain => 'Tekrar Aç';
 
   @override
   String absOpenIdRedirectRefused(String address) {
-    return 'Audiobookshelf didn\'t accept Moonfin\'s sign-in address. An admin has to add $address to Allowed Mobile Redirect URIs in Audiobookshelf\'s authentication settings.';
+    return 'Audiobookshelf, Moonfin\'in oturum açma adresini kabul etmedi. Bir yöneticinin $address adresini Audiobookshelf\'in Kimlik Doğrulama ayarlarındaki İzin Verilen Mobil Yönlendirme URI\'leri (Allowed Mobile Redirect URIs) alanına eklemesi gerekiyor.';
   }
 
   @override
@@ -197,6 +197,23 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get accountActive => 'Etkin';
+
+  @override
+  String get profilePictureChange => 'Change picture';
+
+  @override
+  String get profilePictureRemove => 'Remove picture';
+
+  @override
+  String get profilePictureEditHint => 'Change profile picture';
+
+  @override
+  String profilePictureUnsupported(String server) {
+    return 'This image can\'t be used as a profile picture on $server';
+  }
+
+  @override
+  String get profilePictureFailed => 'Couldn\'t update the profile picture';
 
   @override
   String get addUser => 'Kullanıcı Ekle';
@@ -530,11 +547,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Başlık özetinde kodek, çözünürlük ve akış bilgilerini göster';
 
   @override
-  String get detailShowFullDate => 'Show Full Date';
+  String get detailShowFullDate => 'Tam Tarihi Göster';
 
   @override
   String get detailShowFullDateSubtitle =>
-      'Show the full release or air date instead of only the year on details pages';
+      'Ayrıntı sayfalarında yalnızca yıl yerine tam çıkış veya yayın tarihini göster';
 
   @override
   String get recommendationSystem => 'Öneri Sistemi';
@@ -1997,13 +2014,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get carServerUnreachable => 'Sunucuya erişilemiyor';
 
   @override
-  String get carListenNow => 'Listen Now';
+  String get carListenNow => 'Şimdi Dinle';
 
   @override
-  String get carRecentlyPlayed => 'Recently Played';
+  String get carRecentlyPlayed => 'Son Çalınanlar';
 
   @override
-  String get carInstantMix => 'Instant Mix';
+  String get carInstantMix => 'Anlık Karışım';
 
   @override
   String downloadsCount(int count) {
@@ -2196,22 +2213,22 @@ class AppLocalizationsTr extends AppLocalizations {
   String get hideMpvStats => 'MPV İstatistiklerini Gizle (Shift+I)';
 
   @override
-  String get showPlaybackStats => 'Show Playback Stats';
+  String get showPlaybackStats => 'Oynatma İstatistiklerini Göster';
 
   @override
-  String get hidePlaybackStats => 'Hide Playback Stats';
+  String get hidePlaybackStats => 'Oynatma İstatistiklerini Gizle';
 
   @override
-  String get playbackStatsNetworkActivity => 'Network Activity';
+  String get playbackStatsNetworkActivity => 'Ağ Etkinliği';
 
   @override
-  String get playbackStatsBufferHealth => 'Buffer Health';
+  String get playbackStatsBufferHealth => 'Arabellek Durumu';
 
   @override
-  String get playbackStatsBufferMemory => 'Buffer Memory';
+  String get playbackStatsBufferMemory => 'Arabellek Belleği';
 
   @override
-  String get playbackStatsRebuffers => 'Rebuffers';
+  String get playbackStatsRebuffers => 'Yeniden Arabellekleme';
 
   @override
   String get keyboardShortcutsTitle => 'Klavye kısayolları';
@@ -2785,6 +2802,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get watchChannelLive => 'Kanalı canlı izle';
+
+  @override
+  String get liveTvWatchFromStart => 'Baştan izle';
+
+  @override
+  String get liveTvRecordingFromStartPrompt =>
+      'Bu program kaydediliyor, bu yüzden baştan izleyebilirsiniz.';
 
   @override
   String get close => 'Kapat';
@@ -3707,11 +3731,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Parlaklığı değiştirmek için sol tarafta, sesi değiştirmek için sağ tarafta oynatıcı üzerinde yukarı veya aşağı kaydırın';
 
   @override
-  String get playerSwipeSeek => 'Swipe to Seek';
+  String get playerSwipeSeek => 'Kaydırarak Sar';
 
   @override
   String get playerSwipeSeekDescription =>
-      'Slide left or right on the player to go back or ahead while the controls are hidden';
+      'Kontroller gizliyken oynatıcıda sola veya sağa kaydırarak geri ya da ileri sarın';
 
   @override
   String get invertGestureIndicators => 'Hareket Göstergelerini Ters Çevir';
@@ -4269,6 +4293,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Manuel (aşağıdaki formatları seçin)';
 
   @override
+  String get settingsAudioPassthroughSystemNote =>
+      'Your Apple device decides on its own which audio reaches your receiver untouched. DTS and TrueHD are always decoded on the device first.';
+
+  @override
   String get settingsAudioPassthroughOutput =>
       'Doğrudan Geçiş (Passthrough) Çıkışı';
 
@@ -4288,11 +4316,31 @@ class AppLocalizationsTr extends AppLocalizations {
   String get settingsAudioPassthroughOutputIecLabel => 'Uygulama (IEC)';
 
   @override
-  String get settingsAudioPassthroughFallback => 'Decode Silent Passthrough';
+  String get settingsAudioPassthroughOutputIecTrueHd =>
+      'Yalnızca TrueHD için uygulama paketleyici';
+
+  @override
+  String get settingsAudioPassthroughOutputIecTrueHdLabel =>
+      'Uygulama (yalnızca TrueHD)';
+
+  @override
+  String get settingsAudioPassthroughOutputPlatformHint =>
+      'Çoğu TV ve AV alıcıyla çalışır. Buradan başlayın.';
+
+  @override
+  String get settingsAudioPassthroughOutputIecHint =>
+      'Otomatik ile passthrough sessiz veya bozuk çalışıyorsa bunu deneyin.';
+
+  @override
+  String get settingsAudioPassthroughOutputIecTrueHdHint =>
+      'Otomatik seçeneğinde TrueHD, Atmos olmadan çalıyor ancak diğer biçimler uygulama paketleyiciyle başlamıyorsa bunu deneyin.';
+
+  @override
+  String get settingsAudioPassthroughFallback => 'Sessiz Passthrough\'u Çöz';
 
   @override
   String get settingsAudioPassthroughFallbackDescription =>
-      'If the output can\'t play a passthrough track and stays silent, decode it on this device instead.';
+      'Çıkış aygıtı bir passthrough ses parçasını oynatamayıp sessiz kalırsa, parçayı bunun yerine bu cihazda çöz.';
 
   @override
   String get settingsDownmixToStereoDescription =>
@@ -5885,11 +5933,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Sunucu kütüphanesine eklenen yeni içerikler';
 
   @override
-  String get seerrTestNotification => 'Send Test Notification';
+  String get seerrTestNotification => 'Test Bildirimi Gönder';
 
   @override
   String get seerrTestNotificationDesc =>
-      'Verify in-app and background push delivery';
+      'Uygulama içi ve arka plan anlık bildirim iletimini doğrula';
 
   @override
   String seerrTestNotificationSentBody(num count) {
@@ -5901,30 +5949,30 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$countString devices',
-      one: '1 device',
+      other: '$countString cihaza',
+      one: '1 cihaza',
     );
-    return 'Dispatched to $_temp0.';
+    return '$_temp0 gönderildi.';
   }
 
   @override
   String get seerrTestNotificationPushDisabled =>
-      'In-app notification sent. Server push is not enabled.';
+      'Uygulama içi bildirim gönderildi. Sunucu anlık bildirimleri etkin değil.';
 
   @override
-  String get seerrTestNotificationFailed => 'Failed to send test notification';
+  String get seerrTestNotificationFailed => 'Test bildirimi gönderilemedi';
 
   @override
-  String get seerrPushServerStatus => 'Server Push';
+  String get seerrPushServerStatus => 'Sunucu Anlık Bildirimi';
 
   @override
-  String get seerrPushDeviceStatus => 'Device Push';
+  String get seerrPushDeviceStatus => 'Cihaz Anlık Bildirimi';
 
   @override
-  String get seerrPushDeviceRegistered => 'Registered';
+  String get seerrPushDeviceRegistered => 'Kayıtlı';
 
   @override
-  String get seerrPushDeviceNotRegistered => 'Not registered';
+  String get seerrPushDeviceNotRegistered => 'Kayıtlı değil';
 
   @override
   String loggedInAs(String username) {
@@ -6235,25 +6283,24 @@ class AppLocalizationsTr extends AppLocalizations {
   String get keep => 'Sakla';
 
   @override
-  String get removeRequest => 'Remove Request';
+  String get removeRequest => 'İsteği Kaldır';
 
   @override
   String removeFailedRequestForTitle(String title) {
-    return 'Your failed request for \"$title\" will be deleted. You can request it again later.';
+    return '\"$title\" için başarısız olan isteğiniz silinecek. İsteği daha sonra yeniden oluşturabilirsiniz.';
   }
 
   @override
   String get removeFailedRequestRefused =>
-      'The request wasn\'t removed. It was retried, or part of it arrived.';
+      'İstek kaldırılmadı. Yeniden denendi veya bir kısmı ulaştı.';
 
   @override
   String removeOthersFailedRequestForTitle(String title, String name) {
-    return 'The failed request for \"$title\" by $name will be deleted. They can request it again later.';
+    return '$name tarafından oluşturulan başarısız \"$title\" isteği silinecek. Kullanıcı isteği daha sonra yeniden oluşturabilir.';
   }
 
   @override
-  String get removeFailedRequestError =>
-      'Couldn\'t remove the request. Try again.';
+  String get removeFailedRequestError => 'İstek kaldırılamadı. Tekrar deneyin.';
 
   @override
   String get itemNotFoundInLibrary => 'Öğe Moonfin kitaplığınızda bulunamadı';
@@ -13172,52 +13219,63 @@ class AppLocalizationsTr extends AppLocalizations {
       'Kare Hızı Eşleştirme kapalıyken 24 fps videoyu %0,1 daha yavaş oynatır; böylece video TV\'ye kare atlamadan uyum sağlar. Ses bir AV alıcıya doğrudan aktarılıyorsa kullanılmaz.';
 
   @override
-  String get upscaleLowResolutionVideo => 'Upscale video below 1080p';
+  String get upscaleLowResolutionVideo => '1080p altı videoyu yukarı ölçekle';
 
   @override
   String get upscaleLowResolutionVideoSubtitle =>
-      'Sharpens SD and 720p video to fit your screen. Needs iOS, tvOS or macOS 26 and uses more power. HDR and Dolby Vision play as usual.';
+      'SD ve 720p videoyu netleştirerek ekranınıza uydurur. iOS 26, tvOS 26 veya macOS 26 gerektirir ve daha fazla güç tüketir. HDR ve Dolby Vision her zamanki gibi oynatılır.';
 
   @override
-  String get upscaleFullHdVideo => 'Upscale 1080p video';
+  String get upscaleFullHdVideo => '1080p videoyu yukarı ölçekle';
 
   @override
   String get upscaleFullHdVideoSubtitle =>
-      'Sharpens 1080p video on screens above 1080p, like a 4K TV. Needs iOS, tvOS or macOS 26 and uses more power. On Apple TV, Dolby Atmos in Dolby Digital Plus plays as plain surround.';
+      '4K TV gibi 1080p üzeri ekranlarda 1080p videoyu netleştirir. iOS 26, tvOS 26 veya macOS 26 gerektirir ve daha fazla güç tüketir. Apple TV\'de Dolby Digital Plus içindeki Dolby Atmos standart surround olarak çalınır.';
 
   @override
-  String get upscaleAnimationLineArt => 'Upscale anime with line art';
+  String get upscaleAnimationLineArt =>
+      'Animeyi çizgi sanatıyla yukarı ölçekle';
 
   @override
   String get upscaleAnimationLineArtSubtitle =>
-      'Uses a scaler made for drawn animation on animated shows and anything in the Anime genre, up to 1080p. Needs iOS, tvOS or macOS 26 and uses more power.';
+      'Animasyon türündeki dizilerde ve Anime türündeki her içerikte, 1080p\'ye kadar, çizimle yapılmış animasyonlar için geliştirilmiş bir ölçekleyici kullanır. iOS 26, tvOS 26 veya macOS 26 gerektirir ve daha fazla güç tüketir.';
 
   @override
-  String get hdrToneMapping => 'HDR tone mapping';
+  String get hdrToneMapping => 'HDR ton eşleme';
 
   @override
   String get hdrToneMappingDescription =>
-      'Set this to your screen\'s peak brightness, and HDR10 titles mastered brighter get tone mapped to it in Moonfin instead of by the screen. Needs tvOS or macOS 26. Dolby Vision and HDR10+ play as usual. On Apple TV, Dolby Atmos in Dolby Digital Plus plays as plain surround.';
+      'Bunu ekranınızın tepe parlaklığına ayarlayın; böylece daha yüksek parlaklıkta masterlanmış HDR10 içerikler, ekran yerine Moonfin\'de bu parlaklığa göre ton eşlemeden geçirilir. tvOS 26 veya macOS 26 gerektirir. Dolby Vision ve HDR10+ her zamanki gibi oynatılır. Apple TV\'de Dolby Digital Plus içindeki Dolby Atmos standart surround olarak çalınır.';
 
   @override
-  String get binauralHeadphones => 'Binaural audio for headphones';
+  String get binauralHeadphones => 'Kulaklıklar için binaural ses';
 
   @override
   String get binauralHeadphonesSubtitle =>
-      'Plays 5.1 and 7.1 audio as 3D stereo, so surround sound comes from around you. Only used while headphones are connected.';
+      '5.1 ve 7.1 sesi 3B stereo olarak çalar; böylece surround ses etrafınızdan geliyormuş gibi duyulur. Yalnızca kulaklık bağlıyken kullanılır.';
 
   @override
-  String get loudnessTarget => 'Loudness target';
+  String get loudnessTarget => 'Ses seviyesi hedefi';
 
   @override
   String get loudnessTargetDescription =>
-      'Raises quietly mixed movies and shows to an even loudness. It never turns anything down. While it\'s on, Atmos plays as plain surround and passthrough is off.';
+      'Sessiz miksajlı film ve dizileri dengeli bir ses seviyesine yükseltir. Hiçbir içeriğin sesini kısmaz. Açıkken Atmos standart surround olarak çalınır ve passthrough kapalı olur.';
 
   @override
-  String get loudnessTargetStandard => 'Standard (-24 LUFS)';
+  String get loudnessTargetStandard => 'Standart (-24 LUFS)';
 
   @override
-  String get loudnessTargetLoud => 'Loud (-16 LUFS)';
+  String get loudnessTargetLoud => 'Yüksek (-16 LUFS)';
+
+  @override
+  String get bufferAhead => 'Önceden Arabelleğe Alma';
+
+  @override
+  String get bufferAheadDescription =>
+      'Oynatma sırasında videonun ne kadar ilerisinin yükleneceğini belirler. Daha fazlası zayıf bağlantıda işe yarar ancak daha fazla depolama alanı kullanır. Canlı TV ve kod dönüştürülen videolar etkilenmez.';
+
+  @override
+  String get bufferAheadWholeVideo => 'Videonun tamamı';
 
   @override
   String get cadenceTipTitle => 'Kare Hızını Eşleştirmeyi Açın';
@@ -13267,6 +13325,13 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get preferExternalSubtitlesSubtitle =>
       'Harici altyazı dosyalarına gömülü izlerden öncelik verir.';
+
+  @override
+  String get rewindSubtitles => 'Kısa Geri Sarmada Altyazı';
+
+  @override
+  String get rewindSubtitlesDescription =>
+      'Altyazılar kapalıyken 30 saniye veya daha kısa süre geri gidildiğinde, oynatma yetişene kadar altyazılar gösterilir.';
 
   @override
   String get webDiagnostics => 'Web Tanılama';
@@ -15739,16 +15804,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get personalRatingNumeric => '10 üzerinden sayısal puan';
 
   @override
-  String get personalRatingIntervals => 'Rating Intervals';
+  String get personalRatingIntervals => 'Puanlama Aralıkları';
 
   @override
-  String get personalRatingIntervalWhole => 'Whole (1)';
+  String get personalRatingIntervalWhole => 'Tam (1)';
 
   @override
-  String get personalRatingIntervalHalf => 'Half (0.5)';
+  String get personalRatingIntervalHalf => 'Yarım (0,5)';
 
   @override
-  String get personalRatingIntervalQuarter => 'Quarter (0.25)';
+  String get personalRatingIntervalQuarter => 'Çeyrek (0,25)';
 
   @override
   String get rate => 'Puan';
@@ -15901,49 +15966,49 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get toggleMediaDescriptionVisibility =>
-      'Toggle Media Description Visibility';
+      'Medya Açıklaması Görünürlüğünü Değiştir';
 
   @override
   String get toggleMediaDescriptionVisibilityDescription =>
-      'Hide media descriptions from various detail pages.';
+      'Çeşitli ayrıntı sayfalarındaki medya açıklamalarını gizleyin.';
 
   @override
-  String get mediaDescriptionVisibilityTitle => 'Media Description Visibility';
+  String get mediaDescriptionVisibilityTitle => 'Medya Açıklaması Görünürlüğü';
 
   @override
-  String get hideMediaDescriptionMovie => 'Movie Pages';
+  String get hideMediaDescriptionMovie => 'Film Sayfaları';
 
   @override
   String get hideMediaDescriptionMovieSubtitle =>
-      'Hide descriptions on movie detail pages';
+      'Film ayrıntı sayfalarındaki açıklamaları gizle';
 
   @override
-  String get hideMediaDescriptionShow => 'Show Pages';
+  String get hideMediaDescriptionShow => 'Dizi Sayfaları';
 
   @override
   String get hideMediaDescriptionShowSubtitle =>
-      'Hide descriptions on TV show detail pages';
+      'Dizi ayrıntı sayfalarındaki açıklamaları gizle';
 
   @override
-  String get hideMediaDescriptionSeason => 'Season Pages';
+  String get hideMediaDescriptionSeason => 'Sezon Sayfaları';
 
   @override
   String get hideMediaDescriptionSeasonSubtitle =>
-      'Hide descriptions on season detail pages';
+      'Sezon ayrıntı sayfalarındaki açıklamaları gizle';
 
   @override
-  String get hideMediaDescriptionEpisode => 'Episode Pages';
+  String get hideMediaDescriptionEpisode => 'Bölüm Sayfaları';
 
   @override
   String get hideMediaDescriptionEpisodeSubtitle =>
-      'Hide descriptions on episode detail pages, season episode lists, and player drawer';
+      'Bölüm ayrıntı sayfalarındaki, sezon bölüm listelerindeki ve oynatıcı panelindeki açıklamaları gizle';
 
   @override
-  String get hideMediaDescriptionBoxSet => 'Collection Pages';
+  String get hideMediaDescriptionBoxSet => 'Koleksiyon Sayfaları';
 
   @override
   String get hideMediaDescriptionBoxSetSubtitle =>
-      'Hide descriptions on collection and box set pages';
+      'Koleksiyon ve box set sayfalarındaki açıklamaları gizle';
 
   @override
   String get detailUseSeriesThumbnails => 'Dizi Küçük Resimlerini Kullan';
@@ -17552,7 +17617,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get siloPlaybackStoppedOnServer =>
-      'Playback was stopped on the Silo server.';
+      'Oynatma Silo sunucusunda durduruldu.';
 
   @override
   String siloPinTitle(String name) {
@@ -18607,7 +18672,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get clickpadSeekingPausedOnly => 'Yalnızca duraklatılmışken';
 
   @override
-  String get topNavbarStyle => 'Top Bar Style';
+  String get topNavbarStyle => 'Üst Çubuk Stili';
 
   @override
   String get topNavbarStyleClassic => 'Klasik';
@@ -18619,18 +18684,18 @@ class AppLocalizationsTr extends AppLocalizations {
   String get topNavbarStyleAtlas => 'Atlas';
 
   @override
-  String get topNavbarStyleClassicHint => 'The standard bar';
+  String get topNavbarStyleClassicHint => 'Standart çubuk';
 
   @override
   String get topNavbarStyleTablineHint =>
-      'Text tabs with an underline, no pill';
+      'Altı çizgili metin sekmeleri, kapsül yok';
 
   @override
   String get topNavbarStyleAtlasHint =>
-      'Tabs open a panel with shortcuts and artwork';
+      'Sekmeler, kısayollar ve görseller içeren bir panel açar';
 
   @override
-  String get sidebarStyle => 'Sidebar Style';
+  String get sidebarStyle => 'Kenar Çubuğu Stili';
 
   @override
   String get sidebarStyleClassic => 'Klasik';
@@ -18642,233 +18707,366 @@ class AppLocalizationsTr extends AppLocalizations {
   String get sidebarStyleMosaic => 'Mosaic';
 
   @override
-  String get sidebarStyleClassicHint => 'The standard sidebar';
+  String get sidebarStyleClassicHint => 'Standart kenar çubuğu';
 
   @override
-  String get sidebarStyleReelHint =>
-      'A wheel that turns through the destinations';
+  String get sidebarStyleReelHint => 'Bölümler arasında dönen bir çark';
 
   @override
-  String get sidebarStyleMosaicHint => 'A panel of tiles with library artwork';
+  String get sidebarStyleMosaicHint =>
+      'Kütüphane görsellerinden oluşan karolar paneli';
 
   @override
   String navContinueIn(String section) {
-    return 'Continue in $section';
+    return 'Devam Et: $section';
   }
 
   @override
   String navFeatured(String title) {
-    return 'Featured: $title';
+    return 'Öne Çıkan: $title';
   }
 
   @override
-  String get navOpenMenu => 'Open menu';
+  String get navOpenMenu => 'Menüyü aç';
 
   @override
-  String get navReelSwipeHint => 'Swipe to turn it, tap the middle to go';
+  String get navReelSwipeHint =>
+      'Çevirmek için kaydırın, gitmek için ortaya dokunun';
 
   @override
   String siloSectionBecauseYouEnjoy(String genres) {
-    return 'Because you enjoy $genres';
+    return '$genres türlerinden keyif aldığınız için';
   }
 
   @override
-  String get siloSectionBecauseYouWatched => 'Because You Watched';
+  String get siloSectionBecauseYouWatched => 'İzlediklerinize Göre';
 
   @override
   String siloSectionBecauseYouWatchedTitle(String title) {
-    return 'Because You Watched $title';
+    return '$title İzlediğiniz İçin';
   }
 
   @override
-  String get siloSectionForYou => 'For You';
+  String get siloSectionForYou => 'Sizin İçin';
 
   @override
-  String get siloSectionHiddenGems => 'Hidden Gems';
+  String get siloSectionHiddenGems => 'Gizli Cevherler';
 
   @override
-  String get siloSectionHighlyRatedInLibrary => 'Highly Rated in Your Library';
+  String get siloSectionHighlyRatedInLibrary =>
+      'Kütüphanenizde Yüksek Puanlılar';
 
   @override
-  String get siloSectionNextInYourSeries => 'Next in Your Series';
+  String get siloSectionNextInYourSeries => 'Serilerinizde Sıradakiler';
 
   @override
-  String get siloSectionPickedFromYourHistory => 'Picked from your history';
+  String get siloSectionPickedFromYourHistory => 'Geçmişinizden seçilenler';
 
   @override
-  String get siloSectionPopularOnServer => 'Popular on This Server';
+  String get siloSectionPopularOnServer => 'Bu Sunucuda Popüler Olanlar';
 
   @override
-  String get siloSectionProfilesLikeYouEnjoyed => 'Profiles Like You Enjoyed';
+  String get siloSectionProfilesLikeYouEnjoyed =>
+      'Sizin Gibi Profillerin Beğendikleri';
 
   @override
-  String get siloSectionRandomPicks => 'Random Picks';
+  String get siloSectionRandomPicks => 'Rastgele Seçimler';
 
   @override
-  String get siloSectionRecentlyAddedAudiobooks => 'Recently Added Audiobooks';
+  String get siloSectionRecentlyAddedAudiobooks => 'Son Eklenen Sesli Kitaplar';
 
   @override
-  String get siloSectionRecentlyAddedEbooks => 'Recently Added Ebooks';
+  String get siloSectionRecentlyAddedEbooks => 'Son Eklenen E-Kitaplar';
 
   @override
   String siloSectionRecentlyAddedIn(String library) {
-    return 'Recently Added in $library';
+    return 'Son Eklenenler: $library';
   }
 
   @override
-  String get siloSectionRecentlyAddedManga => 'Recently Added Manga';
+  String get siloSectionRecentlyAddedManga => 'Son Eklenen Mangalar';
 
   @override
-  String get siloSectionRecentlyAddedMovies => 'Recently Added Movies';
+  String get siloSectionRecentlyAddedMovies => 'Son Eklenen Filmler';
 
   @override
-  String get siloSectionRecentlyAddedTv => 'Recently Added TV';
+  String get siloSectionRecentlyAddedTv => 'Son Eklenen Diziler';
 
   @override
   String get siloSectionRecentlyReleasedAudiobooks =>
-      'Recently Released Audiobooks';
+      'Son Çıkan Sesli Kitaplar';
 
   @override
-  String get siloSectionRecentlyReleasedEbooks => 'Recently Released Ebooks';
+  String get siloSectionRecentlyReleasedEbooks => 'Son Çıkan E-Kitaplar';
 
   @override
   String siloSectionRecentlyReleasedEpisodesIn(String library) {
-    return 'Recently Released Episodes in $library';
+    return 'Son Çıkan Bölümler: $library';
   }
 
   @override
   String siloSectionRecentlyReleasedIn(String library) {
-    return 'Recently Released in $library';
+    return 'Son Çıkanlar: $library';
   }
 
   @override
-  String get siloSectionRecentlyReleasedManga => 'Recently Released Manga';
+  String get siloSectionRecentlyReleasedManga => 'Son Çıkan Mangalar';
 
   @override
-  String get siloSectionRecentlyReleasedMovies => 'Recently Released Movies';
+  String get siloSectionRecentlyReleasedMovies => 'Son Çıkan Filmler';
 
   @override
-  String get siloSectionRecommendedForYou => 'Recommended for You';
+  String get siloSectionRecommendedForYou => 'Size Önerilenler';
 
   @override
-  String get siloSectionReturningShows => 'Returning Shows';
+  String get siloSectionReturningShows => 'Geri Dönen Diziler';
 
   @override
-  String get siloSectionSeasonalChristmasClassics => 'Christmas Classics';
+  String get siloSectionSeasonalChristmasClassics => 'Noel Klasikleri';
 
   @override
-  String get siloSectionSeasonalChristmasComedies => 'Christmas Comedies';
+  String get siloSectionSeasonalChristmasComedies => 'Noel Komedileri';
 
   @override
-  String get siloSectionSeasonalChristmasFamily => 'Family Christmas';
+  String get siloSectionSeasonalChristmasFamily => 'Ailece Noel';
 
   @override
-  String get siloSectionSeasonalChristmasFavorites => 'Christmas Favorites';
+  String get siloSectionSeasonalChristmasFavorites => 'Noel Favorileri';
 
   @override
-  String get siloSectionSeasonalChristmasHallmark => 'Hallmark Christmas';
+  String get siloSectionSeasonalChristmasHallmark => 'Hallmark Noel Filmleri';
 
   @override
-  String get siloSectionSeasonalChristmasRomcoms => 'Christmas Rom-Coms';
+  String get siloSectionSeasonalChristmasRomcoms => 'Noel Romantik Komedileri';
 
   @override
-  String get siloSectionSeasonalEasterFaith => 'Easter Stories';
+  String get siloSectionSeasonalEasterFaith => 'Paskalya Hikâyeleri';
 
   @override
-  String get siloSectionSeasonalEasterFamily => 'Easter Movies';
+  String get siloSectionSeasonalEasterFamily => 'Paskalya Filmleri';
 
   @override
-  String get siloSectionSeasonalFamilyMovieNightFavorites => 'Family Favorites';
+  String get siloSectionSeasonalFamilyMovieNightFavorites =>
+      'Ailenin Favorileri';
 
   @override
-  String get siloSectionSeasonalFamilyMovieNight => 'Family Movie Night';
+  String get siloSectionSeasonalFamilyMovieNight => 'Aile Film Gecesi';
 
   @override
-  String get siloSectionSeasonalHalloweenAnimated => 'Animated Halloween';
+  String get siloSectionSeasonalHalloweenAnimated =>
+      'Animasyonlu Cadılar Bayramı';
 
   @override
-  String get siloSectionSeasonalHalloweenFamily => 'Family Halloween';
+  String get siloSectionSeasonalHalloweenFamily => 'Ailece Cadılar Bayramı';
 
   @override
-  String get siloSectionSeasonalHalloweenFavorites => 'Halloween Favorites';
+  String get siloSectionSeasonalHalloweenFavorites =>
+      'Cadılar Bayramı Favorileri';
 
   @override
-  String get siloSectionSeasonalHalloweenHorror => 'Halloween Horror';
+  String get siloSectionSeasonalHalloweenHorror =>
+      'Cadılar Bayramı Korku Filmleri';
 
   @override
-  String get siloSectionSeasonalHalloweenTv => 'Halloween TV';
+  String get siloSectionSeasonalHalloweenTv => 'Cadılar Bayramı Dizileri';
 
   @override
-  String get siloSectionSeasonalNewYearFavorites => 'New Year\'s Movies';
+  String get siloSectionSeasonalNewYearFavorites => 'Yılbaşı Filmleri';
 
   @override
   String get siloSectionSeasonalSaturdayMorningCartoons =>
-      'Saturday Morning Cartoons';
+      'Cumartesi Sabahı Çizgi Filmleri';
 
   @override
   String get siloSectionSeasonalSaturdayMorningModern =>
-      'Saturday Morning Favorites';
+      'Cumartesi Sabahı Favorileri';
 
   @override
   String get siloSectionSeasonalSaturdayMorningNineties =>
-      '90s Saturday Mornings';
+      '90\'ların Cumartesi Sabahları';
 
   @override
-  String get siloSectionSeasonalStPatricksIrishFilm => 'Irish Film';
+  String get siloSectionSeasonalStPatricksIrishFilm => 'İrlanda Filmleri';
 
   @override
-  String get siloSectionSeasonalStPatricksIrishTv => 'Irish TV';
+  String get siloSectionSeasonalStPatricksIrishTv => 'İrlanda Dizileri';
 
   @override
-  String get siloSectionSeasonalSummerBlockbusters => 'Summer Blockbusters';
+  String get siloSectionSeasonalSummerBlockbusters => 'Yaz Gişe Rekortmenleri';
 
   @override
-  String get siloSectionSeasonalSummerClassicSummer => 'Classic Summer Movies';
+  String get siloSectionSeasonalSummerClassicSummer => 'Klasik Yaz Filmleri';
 
   @override
-  String get siloSectionSeasonalSummerNostalgia => 'Summer Nostalgia';
+  String get siloSectionSeasonalSummerNostalgia => 'Yaz Nostaljisi';
 
   @override
-  String get siloSectionSeasonalThanksgivingFavorites => 'Thanksgiving Movies';
+  String get siloSectionSeasonalThanksgivingFavorites => 'Şükran Günü Filmleri';
 
   @override
-  String get siloSectionSeasonalThanksgivingFeelGood => 'Feel-Good Favorites';
+  String get siloSectionSeasonalThanksgivingFeelGood =>
+      'İçinizi Isıtan Favoriler';
 
   @override
-  String get siloSectionSeasonalValentinesFavorites => 'Valentine\'s Favorites';
+  String get siloSectionSeasonalValentinesFavorites =>
+      'Sevgililer Günü Favorileri';
 
   @override
-  String get siloSectionSeasonalValentinesLoveStories => 'Classic Love Stories';
+  String get siloSectionSeasonalValentinesLoveStories =>
+      'Klasik Aşk Hikâyeleri';
 
   @override
-  String get siloSectionSeasonalValentinesRomanticDramas => 'Romantic Dramas';
+  String get siloSectionSeasonalValentinesRomanticDramas => 'Romantik Dramlar';
 
   @override
-  String get siloSectionSeasonalValentinesRomcoms => 'Valentine\'s Rom-Coms';
+  String get siloSectionSeasonalValentinesRomcoms =>
+      'Sevgililer Günü Romantik Komedileri';
 
   @override
-  String get siloSectionSeasonalPicks => 'Seasonal Picks';
+  String get siloSectionSeasonalPicks => 'Mevsimlik Seçimler';
 
   @override
   String siloSectionTopGenre(String genre) {
-    return 'Top $genre';
+    return 'En İyi $genre';
   }
 
   @override
-  String get siloSectionTopPicksToday => 'Top Picks Today';
+  String get siloSectionTopPicksToday => 'Bugünün En İyi Seçimleri';
 
   @override
-  String get siloSectionTopRated => 'Top Rated';
+  String get siloSectionTopRated => 'En Yüksek Puanlılar';
 
   @override
-  String get siloSectionTopRatedMovies => 'Top Rated Movies';
+  String get siloSectionTopRatedMovies => 'En Yüksek Puanlı Filmler';
 
   @override
-  String get siloSectionTopRatedTv => 'Top Rated TV';
+  String get siloSectionTopRatedTv => 'En Yüksek Puanlı Diziler';
 
   @override
-  String get siloSectionTrendingOnServer => 'Trending on Server';
+  String get siloSectionTrendingOnServer => 'Sunucuda Trend Olanlar';
 
   @override
-  String get siloSectionTrendingThisWeek => 'Trending This Week';
+  String get siloSectionTrendingThisWeek => 'Bu Hafta Trend Olanlar';
+
+  @override
+  String get recordingsScopeMine => 'Benimkiler';
+
+  @override
+  String get recordingsScopeEveryone => 'Herkes';
+
+  @override
+  String get myRecordings => 'Kayıtlarım';
+
+  @override
+  String get myRecordingsEmpty => 'Zamanladığınız kayıtlar burada görünecek.';
+
+  @override
+  String get addToMyRecordings => 'Kayıtlarıma Ekle';
+
+  @override
+  String get addedToMyRecordings => 'Kayıtlarıma Eklendi';
+
+  @override
+  String get addSeriesToMyRecordings => 'Diziyi Kayıtlarıma Ekle';
+
+  @override
+  String ownerRecordingOne(String name) {
+    return '$name bunu kaydediyor';
+  }
+
+  @override
+  String ownerRecordingTwo(String first, String second) {
+    return '$first ve $second bunu kaydediyor';
+  }
+
+  @override
+  String ownerRecordingMany(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Diğer $count kullanıcı bunu kaydediyor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String ownerWaitingOne(String name) {
+    return '$name kullanıcısı da bunu bekliyor';
+  }
+
+  @override
+  String ownerWaitingTwo(String first, String second) {
+    return '$first ve $second kullanıcıları da bunu bekliyor';
+  }
+
+  @override
+  String ownerWaitingMany(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Diğer $count kullanıcı da bunu bekliyor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String sharedCancelOne(String name) {
+    return 'Bu kayıt $name kullanıcısının Kayıtlarım listesinde de var. İptal ederseniz kayıt herkes için durdurulur.';
+  }
+
+  @override
+  String sharedCancelTwo(String first, String second) {
+    return 'Bu kayıt $first ve $second kullanıcılarının Kayıtlarım listesinde de var. İptal ederseniz kayıt herkes için durdurulur.';
+  }
+
+  @override
+  String sharedCancelMany(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Bu kayıt diğer $count kullanıcının Kayıtlarım listesinde de var. İptal ederseniz kayıt herkes için durdurulur.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String sharedDeleteOne(String name) {
+    return 'Bu kayıt $name kullanıcısının Kayıtlarım listesinde de var. Silerseniz kayıt herkes için kaldırılır.';
+  }
+
+  @override
+  String sharedDeleteTwo(String first, String second) {
+    return 'Bu kayıt $first ve $second kullanıcılarının Kayıtlarım listesinde de var. Silerseniz kayıt herkes için kaldırılır.';
+  }
+
+  @override
+  String sharedDeleteMany(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Bu kayıt diğer $count kullanıcının Kayıtlarım listesinde de var. Silerseniz kayıt herkes için kaldırılır.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get sharedKeep => 'Sakla';
+
+  @override
+  String get sharedCancelForEveryone => 'Herkes İçin İptal Et';
+
+  @override
+  String get sharedDeleteForEveryone => 'Herkes İçin Sil';
+
+  @override
+  String get sharedSeriesChange =>
+      'Diğer kullanıcılar da bu diziyi kaydediyor. Değişiklikler herkes için geçerli olur.';
+
+  @override
+  String get sharedKeepAsIs => 'Olduğu Gibi Bırak';
+
+  @override
+  String get sharedChangeForEveryone => 'Herkes İçin Değiştir';
 }
