@@ -13,6 +13,7 @@
   var lastPlayerFocus = null, playbackStarted = false, pendingSeek = 0, lastPosition = 0;
   var playerOptions = null, bufferingTimer = null, detailPlayback = null;
   var playbackTransport = 'Not attached', playbackErrorBox = null;
+  var cancelPlayerScript = null;
   var fieldId = 0, selectEdit = null;
   var deviceId = readStore('moonfin.tv.device') || ('tv-' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).substring(2, 12));
   writeStore('moonfin.tv.device', deviceId);
@@ -472,13 +473,22 @@
     container.appendChild(actions); container.appendChild(options);
   }
   function canHls() {
-    return nativeHls() || !!(window.MediaSource && window.MediaSource.isTypeSupported && window.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"'));
+    return nativeHls() || mseHls();
+  }
+  function mseHls() {
+    var source = window.MediaSource || window.WebKitMediaSource;
+    try {
+      // hls.js creates separate audio and video buffers; older TVs can reject
+      // a combined codec query even when both individual buffers are supported.
+      return !!(source && source.isTypeSupported && source.isTypeSupported('video/mp4; codecs="avc1.42E01E"') && source.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'));
+    } catch (ignore) { return false; }
   }
   function nativeHls() {
     var supported = video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL');
     if (!supported || supported === 'no') { return false; }
     // Chromium can advertise native HLS but fail on MPEG-TS segments. Use MSE
-    // there, while old Tizen/webOS and Safari use their native video pipeline.
+    // there. Tizen/webOS and Safari try native first, with an explicit MSE retry
+    // for TVs whose native loader advertises HLS but rejects the actual stream.
     var ua = navigator.userAgent;
     return /tizen|web[o0]s|netcast/i.test(ua) || !/Chrome|Chromium|Edg\//i.test(ua);
   }
@@ -491,6 +501,7 @@
   function setPlayerState(text) { document.getElementById('player-state').textContent = text; if (text) { showControls(); } }
   function startPlayback(item, options) {
     stopPlayback(false); var current = ++playGeneration;
+    clearTimeout(noticeTimer); notice.hidden = true;
     if (playbackErrorBox && playbackErrorBox.parentNode) { playbackErrorBox.parentNode.removeChild(playbackErrorBox); } playbackErrorBox = null;
     playbackTransport = 'Not attached';
     lastPlayerFocus = document.activeElement; playerOptions = options; playbackItem = item; playbackStarted = false;
@@ -543,29 +554,31 @@
     }
   }
   function attachStream(url, current) {
-    var isHls = /\.m3u8(?:\?|$)/i.test(url), useNativeHls = nativeHls();
+    var isHls = /\.m3u8(?:\?|$)/i.test(url), useNativeHls = nativeHls() && !playerOptions.alternateHls;
     playbackTransport = isHls ? (useNativeHls ? 'Native HLS' : 'HLS via hls.js') : 'Native file';
     function begin() {
       if (current !== playGeneration) { return; }
-      if (isHls && !useNativeHls) {
-        if (!window.Hls || !window.Hls.isSupported()) { playbackError('This browser cannot play the server’s HLS stream. Try direct playback or an installed TV app.'); return; }
-        hls = new window.Hls({ enableWorker: false, maxBufferLength: 30, backBufferLength: 15 });
-        hls.on(window.Hls.Events.ERROR, function (event, data) {
-          if (current !== playGeneration || !data || !data.fatal) { return; }
-          // Only include library-defined identifiers, never raw error messages,
-          // responses or URLs: those can contain the user's media access token.
-          function known(values, value) {
-            var key;
-            for (key in values) { if (Object.prototype.hasOwnProperty.call(values, key) && values[key] === value) { return value; } }
-            return 'unknown';
-          }
-          var details = 'HLS: ' + known(window.Hls.ErrorTypes || {}, data.type) + ' / ' + known(window.Hls.ErrorDetails || {}, data.details);
-          var status = data.response && data.response.code;
-          if (typeof status === 'number' && status >= 100 && status <= 599 && status === Math.floor(status)) { details += ' / HTTP ' + status; }
-          playbackError('The stream could not load. Check server transcoding, or try Compatibility playback.', details);
-        });
-        hls.loadSource(url); hls.attachMedia(video);
-      } else { video.src = url; video.load(); }
+      try {
+        if (isHls && !useNativeHls) {
+          if (!window.Hls || !window.Hls.isSupported()) { playbackError('This browser cannot play the server’s HLS stream. Try direct playback or an installed TV app.'); return; }
+          hls = new window.Hls({ enableWorker: false, maxBufferLength: 30, backBufferLength: 15 });
+          hls.on(window.Hls.Events.ERROR, function (event, data) {
+            if (current !== playGeneration || !data || !data.fatal) { return; }
+            // Only include library-defined identifiers, never raw error messages,
+            // responses or URLs: those can contain the user's media access token.
+            function known(values, value) {
+              var key;
+              for (key in values) { if (Object.prototype.hasOwnProperty.call(values, key) && values[key] === value) { return value; } }
+              return 'unknown';
+            }
+            var details = 'HLS: ' + known(window.Hls.ErrorTypes || {}, data.type) + ' / ' + known(window.Hls.ErrorDetails || {}, data.details);
+            var status = data.response && data.response.code;
+            if (typeof status === 'number' && status >= 100 && status <= 599 && status === Math.floor(status)) { details += ' / HTTP ' + status; }
+            playbackError('The stream could not load. Check server transcoding, or try Compatibility playback.', details);
+          });
+          hls.loadSource(url); if (current !== playGeneration) { return; } hls.attachMedia(video);
+        } else { video.src = url; video.load(); }
+      } catch (ignore) { if (current === playGeneration) { playbackError('The streaming player could not initialize in this browser.'); } return; }
       if (current !== playGeneration) { return; }
       setPlayerState('Loading video…'); playVideo();
       if (current !== playGeneration) { return; }
@@ -573,11 +586,47 @@
         if (current === playGeneration && !playbackStarted) { playbackError('The video did not start. Try a lower quality or Compatibility playback, and check the server’s transcoding settings.'); }
       }, 45000);
     }
-    if (isHls && !useNativeHls && !window.Hls) {
-      var script = el('script'); script.src = '../vendor/hls/hls.min.js'; script.onload = begin;
-      script.onerror = function () { if (current === playGeneration) { playbackError('The streaming player could not load.'); } };
-      document.head.appendChild(script);
+    if (isHls && !useNativeHls) {
+      if (!mseHls()) { playbackError('The alternate streaming player is unavailable in this browser.'); return; }
+      loadHlsPlayer(current, begin);
     } else { begin(); }
+  }
+  function hlsRuntimeReady() {
+    return !!(window.Promise && window.Map && window.Set && window.Symbol && Object.assign && Object.entries && Array.from && Array.prototype.find && Array.prototype.findIndex && Array.prototype.includes && String.prototype.includes && String.prototype.startsWith && String.prototype.endsWith && Number.isFinite && Number.isNaN);
+  }
+  function loadPlayerScript(path, current, done) {
+    var script = el('script'), complete = false, timer;
+    function dispose() {
+      clearTimeout(timer); script.onload = null; script.onerror = null;
+      if (script.parentNode) { script.parentNode.removeChild(script); }
+    }
+    function finish(error) {
+      if (complete) { return; } complete = true; dispose(); cancelPlayerScript = null;
+      if (current !== playGeneration) { return; }
+      if (error) { playbackError('The streaming player could not load. Please retry.'); }
+      else { done(); }
+    }
+    cancelPlayerScript = function () { complete = true; dispose(); };
+    script.src = path; script.onload = function () { finish(false); }; script.onerror = function () { finish(true); };
+    timer = setTimeout(function () { finish(true); }, 20000);
+    document.head.appendChild(script);
+  }
+  function loadHlsPlayer(current, done) {
+    setPlayerState('Loading streaming player…');
+    function library() {
+      if (current !== playGeneration) { return; }
+      if (window.Hls) { done(); }
+      else { loadPlayerScript('../vendor/hls/hls.min.js', current, done); }
+    }
+    if (hlsRuntimeReady()) { library(); }
+    else {
+      // The TV frontend itself needs no ES6 APIs. Load the compatibility bundle
+      // only when hls.js needs missing built-ins on an older TV such as Tizen 2.4.
+      loadPlayerScript('../vendor/core-js/core-js-bundle.min.js', current, function () {
+        if (!hlsRuntimeReady()) { playbackError('The streaming player needs JavaScript features unavailable in this browser.'); return; }
+        library();
+      });
+    }
   }
   function playVideo() {
     var current = playGeneration;
@@ -619,6 +668,7 @@
   function stopPlayback(returnFocus, completed) {
     var wasOpen = !player.hidden;
     playGeneration++; clearInterval(progressTimer); clearTimeout(controlsTimer); clearTimeout(bufferingTimer);
+    if (cancelPlayerScript) { cancelPlayerScript(); cancelPlayerScript = null; }
     if (playbackRequest) { playbackRequest.abort(); playbackRequest = null; }
     sendReport('Stopped');
     // Keep the open detail screen in sync immediately, without refetching it
@@ -645,14 +695,15 @@
     if (returnFocus) { focus(lastPlayerFocus && lastPlayerFocus.getClientRects().length ? lastPlayerFocus : detailPlayback ? detailPlayback.button : main); }
   }
   function playbackError(message, extra) {
-    var item = playbackItem, options = playerOptions;
+    var item = playbackItem, options = playerOptions, nativeStream = playbackTransport === 'Native HLS';
     // Snapshot before stopPlayback unloads the media and clears its error state.
     var codes = ['No media error reported', 'MEDIA_ERR_ABORTED (1)', 'MEDIA_ERR_NETWORK (2)', 'MEDIA_ERR_DECODE (3)', 'MEDIA_ERR_SRC_NOT_SUPPORTED (4)'];
     var code = video.error && video.error.code;
     var details = [
-      'TV player diagnostics v1',
+      'TV player diagnostics v2',
       'Media: ' + (codes[code] || codes[0]),
       'Player: ' + playbackTransport + ' / ' + (playback ? playback.method : 'Not negotiated'),
+      'Alternate player: ' + (mseHls() ? 'available' : 'unavailable'),
       'Compatibility: ' + (options && options.compatibility ? 'on' : 'off') + ' / Quality: ' + (options ? options.bitrate / 1000000 + ' Mbps' : 'unknown'),
       'Connection: page ' + window.location.protocol + ' / server ' + (server.indexOf('https:') === 0 ? 'https:' : 'http:'),
       'Media state: network ' + video.networkState + ' / ready ' + video.readyState
@@ -661,6 +712,11 @@
     stopPlayback(true); showNotice(message);
     var box = errorBox(main, message); playbackErrorBox = box;
     box.appendChild(el('pre', 'playback-details', details.join('\n')));
+    if (item && options && nativeStream) {
+      if (mseHls()) {
+        box.appendChild(button('Try alternate streaming player', function () { options.alternateHls = true; startPlayback(item, options); }, 'primary'));
+      } else { box.appendChild(el('p', 'muted', 'The alternate streaming player is unavailable in this browser.')); }
+    }
     if (item && options && !options.compatibility && canHls()) {
       box.appendChild(button('Try Compatibility playback', function () { options.compatibility = true; startPlayback(item, options); }, 'primary'));
     }

@@ -37,6 +37,7 @@ select[data-tv-editing="true"] { border-color: #f9d67a; background: #263954; }
 .actions > * { margin: 0 12px 14px 0; }
 .pair-code { display: block; font-size: 64px; font-weight: bold; letter-spacing: 12px; color: #f9d67a; margin: 24px 0; }
 .error { background: #422330; border: 1px solid #b47487; color: #ffe5eb; border-radius: 8px; padding: 16px; }
+.error button { margin: 6px 12px 6px 0; }
 .playback-details { white-space: pre-wrap; word-wrap: break-word; font: inherit; font-size: 17px; line-height: 1.5; }
 .row { margin-bottom: 28px; }
 .cards { margin: 0 -10px; }

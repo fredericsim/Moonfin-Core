@@ -71,9 +71,27 @@ or 480p/2 Mbps. Unsupported files use a server-negotiated H.264/AAC HLS stream.
 The user's Jellyfin account must allow the required transcoding, and the server
 must have working FFmpeg/encoding resources.
 
-Tizen/webOS and Safari use native HLS where available. Chromium uses the existing
+Tizen/webOS and Safari try native HLS where available. Chromium uses the existing
 locally hosted hls.js dependency when needed; it is loaded only for HLS playback.
-Native-HLS TVs never need that script. Text VTT subtitles can be external tracks;
+If native HLS fails, **Try alternate streaming player** retries through hls.js
+using Media Source Extensions (MSE). This keeps the selected media source, quality,
+audio, subtitles, compatibility choice and resume position. The alternate player
+loads HLS through JavaScript and feeds MP4 fragments to the browser's media buffers
+instead of using its native HLS loader. It still uses Jellyfin's negotiated stream
+and existing server conversion. Player selection applies to the retry, not a saved
+device preference.
+
+The alternate action is offered only when the browser reports support for separate
+H.264 video and AAC audio buffers. Otherwise the error explains that the alternate
+player is unavailable. Missing JavaScript built-ins are restored with the locally
+bundled, pinned core-js compatibility library before loading hls.js; that additional
+258 KiB bundle is downloaded only when needed. Browsing and successful native
+playback load neither dependency. Script downloads time out after 20 seconds;
+Stop/Back during loading cancels startup, and a late response cannot reopen playback.
+These checks do not guarantee playback on a physical TV or add missing codecs,
+MSE support or TLS capabilities.
+
+Text VTT subtitles can be external tracks;
 other supported subtitle formats are negotiated for server burning. Selected
 tracks are requested before playback.
 
@@ -109,12 +127,13 @@ available simply by visiting this page.
 
 ### Diagnosing a playback failure
 
-Playback errors include a persistent **TV player diagnostics v1** block. It records
+Playback errors include a persistent **TV player diagnostics v2** block. It records
 the media error code before unloading the video, the selected player (native file,
 native HLS or hls.js), playback method, quality, compatibility choice, page/server
-protocols and media readiness. hls.js failures also report library error identifiers
-and an HTTP status when available. Raw error messages, media URLs, responses and
-access tokens are excluded. Share the block when reporting a physical-TV failure.
+protocols, alternate-player availability and media readiness. hls.js failures also
+report library error identifiers and an HTTP status when available. Raw error
+messages, media URLs, responses and access tokens are excluded. Share the block
+when reporting a physical-TV failure.
 
 Native media error codes distinguish an aborted load (1), network failure (2),
 decode failure (3) and rejected source (4). They do not identify the precise cause:
@@ -164,8 +183,12 @@ Set `CHROME_EXECUTABLE` if Chrome is not at the standard macOS path or
 `/usr/bin/google-chrome` on Linux. CI runs the suite in the existing web check.
 The tests use a simulated Jellyfin API and simulated media events, covering ES5
 syntax, routing, authentication, browsing, focus, cancellation, playback negotiation,
-reports, cleanup and session expiry. A separate smoke test records a short H.264
-MP4 locally and verifies decoding and position reporting with the real HTML video
-element. The generated `.context/tv-browser-preview.png`
+reports, cleanup and session expiry. Alternate-player tests cover native-HLS
+rejection, missing JavaScript built-ins, unavailable MSE, selected tracks, script
+failure and cancellation. Smoke tests record a short H.264 MP4 locally and verify
+decoding and position reporting with both the real HTML video element and the
+actual hls.js/MSE path after restoring missing legacy built-ins. The MSE smoke
+fixture uses fragmented MP4 HLS; physical-TV MPEG-TS playback still needs testing.
+The generated `.context/tv-browser-preview.png`
 uses fixture titles and artwork, not a live library. Actual decoding and TV remote
 key delivery require a physical-device playback test.
