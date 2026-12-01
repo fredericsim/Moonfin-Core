@@ -52,7 +52,9 @@
       var parameters = result.substring(split + 1).split('&').filter(function (entry) { return entry && !/^(?:api_?key|token)=/i.test(entry); });
       result = result.substring(0, split) + (parameters.length ? '?' + parameters.join('&') : '');
     }
-    return result + (result.indexOf('?') < 0 ? '?' : '&') + query({ api_key: token });
+    // api_key is legacy-only on Jellyfin; native media needs the supported
+    // query parameter because it cannot send our Authorization header.
+    return result + (result.indexOf('?') < 0 ? '?' : '&') + query({ ApiKey: token });
   }
   function deviceProfile(hls, compatibility, bitrate) {
     return {

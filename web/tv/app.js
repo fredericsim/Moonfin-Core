@@ -322,7 +322,7 @@
     if (!tag && item.SeriesPrimaryImageTag) { imageId = item.SeriesId; tag = item.SeriesPrimaryImageTag; }
     if (tag) {
       var image = el('img'); image.alt = ''; image.width = 220; image.height = 330;
-      image.src = C.apiUrl(server, '/Items/' + encodeURIComponent(imageId) + '/Images/Primary', { maxWidth: 220, quality: 80, tag: tag, api_key: session.token });
+      image.src = C.apiUrl(server, '/Items/' + encodeURIComponent(imageId) + '/Images/Primary', { maxWidth: 220, quality: 80, tag: tag, ApiKey: session.token });
       image.onerror = function () { if (image.parentNode) { image.parentNode.removeChild(image); } }; wrap.appendChild(image);
     }
     var percentage = item.UserData && item.UserData.PlayedPercentage;
@@ -680,7 +680,7 @@
     if (!playback || !playbackStarted || !session || !navigator.sendBeacon) { return; }
     try {
       var body = new Blob([JSON.stringify(C.report(playbackItem.Id, playback, isFinite(video.currentTime) ? video.currentTime : lastPosition, video.paused))], { type: 'application/json' });
-      navigator.sendBeacon(C.apiUrl(server, '/Sessions/Playing/Stopped', { api_key: session.token }), body);
+      navigator.sendBeacon(C.apiUrl(server, '/Sessions/Playing/Stopped', { ApiKey: session.token }), body);
     } catch (ignore) {}
   });
   function visibleControls() {
