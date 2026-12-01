@@ -2720,16 +2720,11 @@ void main() {
 
       double x(Finder finder) => tester.getCenter(finder).dx;
       final row = [
-        find.byIcon(Icons.favorite_border),
-        find.text('1.0x'),
         find.byIcon(Icons.bookmark_outline_rounded),
         find.byIcon(Icons.video_library_outlined),
         find.byIcon(Icons.subtitles_outlined),
         find.byIcon(Icons.audiotrack_outlined),
-        find.byIcon(Icons.people_outline_rounded),
         find.byIcon(Icons.video_settings_outlined),
-        find.byIcon(Icons.fit_screen_rounded),
-        find.byIcon(Icons.info_outline_rounded),
       ];
       for (var i = 1; i < row.length; i++) {
         expect(x(row[i]), greaterThan(x(row[i - 1])));
@@ -2737,6 +2732,10 @@ void main() {
       // SyncPlay waits for a group, and a TV has no back arrow and can't
       // cast, rotate, float or go fullscreen.
       for (final icon in [
+        Icons.favorite_border,
+        Icons.people_outline_rounded,
+        Icons.fit_screen_rounded,
+        Icons.info_outline_rounded,
         Icons.groups_rounded,
         Icons.cast,
         Icons.volume_up_rounded,
@@ -2747,6 +2746,7 @@ void main() {
       ]) {
         expect(find.byIcon(icon), findsNothing, reason: '$icon');
       }
+      expect(find.text('1.0x'), findsNothing);
       // The transport docks at the start of the same row.
       final previous = find.byIcon(Icons.skip_previous_rounded);
       expect(previous, findsOneWidget);
@@ -2791,13 +2791,13 @@ void main() {
       for (final icon in [
         Icons.arrow_back,
         Icons.picture_in_picture_alt_rounded,
-        Icons.cast,
         Icons.volume_up_rounded,
         Icons.fullscreen_rounded,
-        Icons.push_pin_outlined,
       ]) {
         expect(find.byIcon(icon), findsOneWidget, reason: '$icon');
       }
+      expect(find.byIcon(Icons.cast), findsNothing);
+      expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
 
       controller.tryValue(
         'pref_player_transport_position',
@@ -2810,7 +2810,7 @@ void main() {
       );
       expect(
         tester.getCenter(previous).dx,
-        lessThan(tester.getCenter(find.byIcon(Icons.favorite_border)).dx),
+        lessThan(tester.getCenter(find.byIcon(Icons.bookmark_outline_rounded)).dx),
       );
       debugDefaultTargetPlatformOverride = null;
     });

@@ -24,6 +24,7 @@ import 'package:moonfin/platform/pip_service.dart';
 import 'package:moonfin/playback/playback_lifecycle_handler.dart';
 import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/screens/playback/osd_buttons.dart';
 import 'package:moonfin/ui/screens/playback/video_player_screen.dart';
 import 'package:moonfin/ui/screensaver/screensaver_controller.dart';
 import 'package:moonfin/ui/widgets/marquee_text.dart';
@@ -1522,6 +1523,10 @@ void main() {
   // Issue #1869: after a cast took over, the player's controls still drove
   // the paused copy on the phone.
   testWidgets('once cast, the controls drive the receiver', (tester) async {
+    final prefs = GetIt.instance<UserPreferences>();
+    // Cast is hidden by default; opt in before the player reads its layout.
+    final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
+    await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
     final cast = GetIt.instance<CastService>() as _Cast;
     manager.queueService.setQueue([
       const AggregatedItem(

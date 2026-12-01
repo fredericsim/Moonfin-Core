@@ -3339,17 +3339,22 @@ class UserPreferences extends ChangeNotifier {
     key: 'hiddenDetailSectionsDesktop',
     defaultValue: '',
   );
+  // Keep chapters, episodes, audio, subtitles, bitrate, volume, Watch Parties,
+  // picture-in-picture and fullscreen on by default wherever supported.
+  static const _defaultHiddenOsdButtons =
+      'favorite,speed,castAndCrew,cast,castControls,zoom,orientation,info,floatOnTop';
+
   static final hiddenOsdButtonsTv = Preference(
     key: 'hiddenOsdButtonsTv',
-    defaultValue: '',
+    defaultValue: _defaultHiddenOsdButtons,
   );
   static final hiddenOsdButtonsMobile = Preference(
     key: 'hiddenOsdButtonsMobile',
-    defaultValue: '',
+    defaultValue: _defaultHiddenOsdButtons,
   );
   static final hiddenOsdButtonsDesktop = Preference(
     key: 'hiddenOsdButtonsDesktop',
-    defaultValue: '',
+    defaultValue: _defaultHiddenOsdButtons,
   );
   static final mediaBarEnabled = Preference(
     key: 'mediaBarEnabled',
