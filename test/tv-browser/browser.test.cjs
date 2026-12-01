@@ -1,0 +1,562 @@
+/* Run with Node's test runner. See docs/tv-browser.md for the two QA dependencies. */
+const assert = require('node:assert/strict');
+const { test, before, after, beforeEach, afterEach } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const root = path.resolve(__dirname, '../..');
+const moduleDir = process.env.TV_TEST_MODULE_DIR || path.join(__dirname, 'node_modules');
+const { chromium } = require(path.join(moduleDir, 'playwright'));
+const acorn = require(path.join(moduleDir, 'acorn'));
+const C = require('../../web/tv/core.js');
+const router = require('../../web/tv-router.js');
+const token = 'fixture-token';
+let host, browser, context, page, base, fixture, decoderVideo;
+const user = { Id: 'viewer', Name: 'Movie night' };
+const movie = { Id: 'movie-1', Name: 'The Last Observatory', Type: 'Movie', ProductionYear: 2026, OfficialRating: 'PG', RunTimeTicks: 1800000000, Overview: 'A quiet journey beyond the edge of the known sky.', ImageTags: { Primary: 'poster' }, UserData: { PlaybackPositionTicks: 120000000, PlayedPercentage: 20 }, MediaSources: [{ Id: 'source', MediaStreams: [{ Type: 'Audio', Index: 1, DisplayTitle: 'English · AAC stereo' }, { Type: 'Audio', Index: 3, DisplayTitle: 'French · AAC stereo' }, { Type: 'Subtitle', Index: 2, DisplayTitle: 'English · Subtitles' }] }] };
+const series = { Id: 'series-1', Name: 'The Long Way Home', Type: 'Series', ProductionYear: 2025, ImageTags: { Primary: 'series-poster' } };
+const season = { Id: 'season-1', SeriesId: series.Id, Name: 'Season 1', Type: 'Season', IsFolder: true };
+const episode = { ...movie, Id: 'episode-1', Name: 'A New Horizon', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name, ParentIndexNumber: 1, IndexNumber: 1 };
+function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); }
+function handler(req, res) {
+  if (fixture.allowCors) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+  }
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+  const url = new URL(req.url, 'http://localhost');
+  const chunks = [];
+  req.on('data', chunk => chunks.push(chunk));
+  req.on('end', () => {
+    let body = null;
+    try { body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null; } catch {}
+    fixture.requests.push({ path: url.pathname, method: req.method, query: Object.fromEntries(url.searchParams), body, auth: req.headers.authorization, origin: req.headers.origin });
+    if (url.pathname === '/Moonfin/Web/config.json') { json(res, { brandingName: 'Sopolak', defaultServerUrl: fixture.serverBase || base }); return; }
+    if (url.pathname === '/System/Info/Public') { json(res, { Id: 'fixture-server' }); return; }
+    if (url.pathname === '/QuickConnect/Initiate') {
+      setTimeout(() => json(res, fixture.pairDisabled ? {} : { Code: '123456', Secret: 'pair-secret' }, fixture.pairDisabled ? 404 : 200), fixture.pairDelay || 0); return;
+    }
+    if (url.pathname === '/QuickConnect/Connect') { json(res, { Authenticated: fixture.pairApproved }); return; }
+    if (url.pathname === '/Users/AuthenticateWithQuickConnect' || url.pathname === '/Users/AuthenticateByName') {
+      if (fixture.loginFailed) { json(res, {}, 401); return; }
+      json(res, { AccessToken: token, User: user }); return;
+    }
+    if (url.pathname === '/Moonfin/Web/vendor/hls/hls.min.js' && fixture.fakeHls) {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end('window.Hls = function () { window.__fixtureHls = this; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.prototype.on = function () {}; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'); return;
+    }
+    if (url.pathname.indexOf('/Moonfin/Web/') === 0) {
+      const relative = url.pathname.substring('/Moonfin/Web/'.length) || 'index.html';
+      if (relative === 'flutter_bootstrap.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end('window.__flutterFixtureLoaded = true;'); return; }
+      const file = path.resolve(root, 'web', relative);
+      if (!file.startsWith(path.join(root, 'web') + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { json(res, {}, 404); return; }
+      const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+      res.writeHead(200, { 'Content-Type': contentTypes[path.extname(file)] || 'application/octet-stream' });
+      const content = fs.readFileSync(file);
+      res.end(relative === 'index.html' ? content.toString().replace('$FLUTTER_BASE_HREF', '/Moonfin/Web/') : content); return;
+    }
+    if (!req.headers.authorization?.includes(token) && url.searchParams.get('api_key') !== token) { json(res, {}, 401); return; }
+    if (fixture.expired && req.method === 'GET') { json(res, {}, 401); return; }
+    if (/\/Videos\/[^/]+\/stream$/.test(url.pathname) && fixture.video) {
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+      const start = range ? Number(range[1]) : 0, end = range && range[2] ? Number(range[2]) : fixture.video.length - 1;
+      const headers = { 'Content-Type': 'video/mp4', 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' };
+      if (range) { headers['Content-Range'] = `bytes ${start}-${end}/${fixture.video.length}`; }
+      res.writeHead(range ? 206 : 200, headers); res.end(fixture.video.subarray(start, end + 1)); return;
+    }
+    if (url.pathname === '/Users/Me') { json(res, user); return; }
+    if (url.pathname === '/Users/viewer/Views') { json(res, { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies' }, { Id: 'shows', Name: 'Series', CollectionType: 'tvshows' }] }); return; }
+    if (url.pathname === '/Users/viewer/Items/movie-1') { json(res, fixture.hostileTitle ? { ...movie, Name: '<img src=x onerror=alert(1)>', Overview: '<script>alert(1)</script>' } : fixture.noItemSources ? { ...movie, MediaSources: [] } : movie); return; }
+    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, series); return; }
+    if (url.pathname === '/Users/viewer/Items/season-1') { json(res, season); return; }
+    if (url.pathname === '/Users/viewer/Items/episode-1') { json(res, episode); return; }
+    if (url.pathname === '/Shows/series-1/Seasons') {
+      // The real seasons endpoint always returns the whole list, ignoring paging.
+      const items = fixture.seasonCount ? Array.from({ length: fixture.seasonCount }, (_, i) => ({ ...season, Id: `season-${i + 1}`, Name: `Season ${i + 1}` })) : [season];
+      json(res, { Items: items, TotalRecordCount: items.length }); return;
+    }
+    if (url.pathname === '/Shows/series-1/Episodes') {
+      const all = fixture.episodeCount ? Array.from({ length: fixture.episodeCount }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}` })) : [episode];
+      const start = Number(url.searchParams.get('StartIndex') || 0), limit = Number(url.searchParams.get('Limit') || all.length);
+      json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length }); return;
+    }
+    if (/\/PlaybackInfo$/.test(url.pathname)) {
+      if (req.method === 'GET') { json(res, { MediaSources: movie.MediaSources }); return; }
+      const scoped = body?.MediaSourceId === 'source';
+      const audio = scoped ? body.AudioStreamIndex ?? fixture.defaultAudioIndex ?? 1 : 1;
+      const subtitle = scoped ? body.SubtitleStreamIndex ?? -1 : -1;
+      const secondaryRestricted = body?.DeviceProfile?.CodecProfiles?.some(profile => profile.Type === 'VideoAudio' && (!profile.Codec || profile.Codec.split(',').includes(fixture.defaultAudioCodec || 'aac')) && profile.Conditions?.some(condition => condition.Property === 'IsSecondaryAudio' && condition.Condition === 'Equals' && condition.Value === 'false'));
+      const direct = body?.EnableDirectPlay !== false && (!body?.DeviceProfile?.DirectPlayProfiles || body.DeviceProfile.DirectPlayProfiles.length > 0) && !(audio !== 1 && secondaryRestricted);
+      const params = new URLSearchParams({ api_key: 'old', PlaySessionId: 'transcode-session', AudioStreamIndex: String(audio), SubtitleStreamIndex: String(subtitle) });
+      const streams = subtitle === 2 ? [{ Type: 'Subtitle', Index: 2, DeliveryMethod: 'External', DeliveryUrl: '/Videos/movie-1/source/Subtitles/2/0/Stream.vtt', Language: 'en' }] : [];
+      const data = { PlaySessionId: direct ? 'direct-session' : 'transcode-session', MediaSources: [{ Id: 'source', SupportsDirectPlay: direct, TranscodingUrl: '/Videos/movie-1/master.m3u8?' + params, MediaStreams: streams, DefaultAudioStreamIndex: audio }] };
+      setTimeout(() => json(res, data), fixture.playbackDelay || 0); return;
+    }
+    if (/\/Subtitles\/2\/0\/Stream.vtt$/.test(url.pathname)) {
+      res.writeHead(200, { 'Content-Type': 'text/vtt' }); res.end('WEBVTT\n\n00:00.000 --> 00:10.000\nA subtitle from another origin.\n'); return;
+    }
+    if (/\/Images\/Primary$/.test(url.pathname)) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      const id = url.pathname.split('/')[2];
+      const colors = ['#304e69', '#4a385c', '#38594e', '#644246', '#424e6b', '#625239'];
+      const color = colors[Number(id.replace(/\D/g, '')) % colors.length || 0];
+      res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="220" height="330"><rect width="220" height="330" fill="${color}"/><circle cx="160" cy="90" r="55" fill="#d2bfa0" opacity=".65"/><path d="M0 270L70 130 150 280 220 170V330H0" fill="#0c1828"/><text x="20" y="310" fill="#fff" font-family="sans-serif" font-size="13">A FILM FROM YOUR LIBRARY</text></svg>`); return;
+    }
+    if (url.pathname === '/Users/viewer/Items/Resume') { json(res, { Items: [movie, episode], TotalRecordCount: 2 }); return; }
+    if (url.pathname === '/Shows/NextUp') { json(res, { Items: [episode], TotalRecordCount: 1 }); return; }
+    if (url.pathname === '/Users/viewer/Items') {
+      let items;
+      if (url.searchParams.get('SearchTerm')) { items = url.searchParams.get('SearchTerm') === 'missing' ? [] : [movie, series]; }
+      else if (url.searchParams.get('ParentId')) { items = Array.from({ length: Number(url.searchParams.get('StartIndex')) > 0 ? 2 : 24 }, (_, i) => ({ ...movie, Id: `movie-${i + 1}`, Name: i === 0 ? movie.Name : `Library movie ${i + 1}` })); }
+      else if (url.searchParams.get('IncludeItemTypes') === 'Series') { items = [series]; }
+      else { items = Array.from({ length: 6 }, (_, i) => ({ ...movie, Id: `movie-${i + 1}`, Name: ['The Last Observatory', 'Across the Water', 'After the Rain', 'Northern Lights', 'A Place in Time', 'The Quiet Hours'][i] })); }
+      json(res, { Items: items, TotalRecordCount: url.searchParams.get('ParentId') ? 26 : items.length }); return;
+    }
+    if (url.pathname.startsWith('/Sessions/') || url.pathname === '/Videos/ActiveEncodings') { res.writeHead(204); res.end(); return; }
+    json(res, {}, 404);
+  });
+}
+before(async () => {
+  host = http.createServer(handler);
+  await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${host.address().port}`;
+  browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
+});
+after(async () => {
+  const closedHost = new Promise(resolve => { host.close(resolve); host.closeAllConnections(); });
+  await Promise.all([closedHost, browser.close()]);
+}, { timeout: 15000 });
+beforeEach(async () => {
+  fixture = { requests: [], pairApproved: false };
+  context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 TV Safari/538.1' });
+  context.setDefaultTimeout(8000);
+  await context.addInitScript(() => {
+    // Exercise legacy APIs without requiring a real TV decoder or Jellyfin server.
+    window.fetch = undefined; window.WebAssembly = undefined;
+    const removeAttribute = HTMLMediaElement.prototype.removeAttribute;
+    HTMLMediaElement.prototype.removeAttribute = function (name) { if (name === 'src') { this.__src = ''; } removeAttribute.call(this, name); };
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', { get() { return this.__src || ''; }, set(value) { this.__src = value; } });
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get() { return this.__paused !== false; } });
+    Object.defineProperty(HTMLMediaElement.prototype, 'duration', { get() { return 180; } });
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { get() { return this.__time || 0; }, set(value) { this.__time = value; setTimeout(() => this.dispatchEvent(new Event('seeked')), 0); } });
+    HTMLMediaElement.prototype.canPlayType = function (mime) { return /mpegurl|mp4/i.test(mime) ? 'probably' : ''; };
+    HTMLMediaElement.prototype.load = function () { this.__time = 0; if (this.__src) { setTimeout(() => { this.dispatchEvent(new Event('loadedmetadata')); this.dispatchEvent(new Event('canplay')); }, 0); } };
+    HTMLMediaElement.prototype.play = function () { this.__paused = false; setTimeout(() => { this.dispatchEvent(new Event('playing')); this.dispatchEvent(new Event('timeupdate')); }, 10); };
+    HTMLMediaElement.prototype.pause = function () { this.__paused = true; this.dispatchEvent(new Event('pause')); };
+  });
+  page = await context.newPage();
+});
+afterEach(async () => { await context?.close(); });
+async function openLogin() { await page.goto(base + '/Moonfin/Web/tv/index.html'); await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor(); }
+async function login(remember = true) {
+  await openLogin();
+  if (!remember) { await page.getByLabel('Remember me on this TV').uncheck(); }
+  await page.getByRole('button', { name: 'Use a password', exact: true }).click();
+  await page.getByLabel('Username', { exact: true }).fill('viewer');
+  await page.getByLabel('Password', { exact: true }).fill('password');
+  await page.getByLabel('Password', { exact: true }).press('Enter');
+  await page.getByRole('heading', { name: 'What are we watching?' }).waitFor();
+  await page.locator('main .card').first().waitFor();
+}
+async function detail() { await page.locator('main .card').first().click(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor(); }
+async function waitRequest(pathname, method) { await page.waitForFunction(() => document.readyState === 'complete'); for (let i = 0; i < 100; i++) { const req = fixture.requests.find(item => item.path === pathname && (!method || item.method === method)); if (req) return req; await new Promise(resolve => setTimeout(resolve, 20)); } throw new Error('Expected request: ' + pathname); }
+async function waitStarts(count) {
+  for (let i = 0; i < 100; i++) {
+    const reports = fixture.requests.filter(item => item.path === '/Sessions/Playing');
+    if (reports.length >= count) return reports.at(-1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  throw new Error('Expected playback start count: ' + count);
+}
+async function makeDecoderVideo() {
+  if (decoderVideo) return decoderVideo;
+  const data = await page.evaluate(async () => {
+    const mime = 'video/mp4;codecs=avc1.42001E';
+    if (!MediaRecorder.isTypeSupported(mime)) { throw new Error('The installed Chrome must support H.264 MediaRecorder for the decoder smoke test.'); }
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
+    const drawing = canvas.getContext('2d'), stream = canvas.captureStream(10), chunks = [];
+    const recorder = new MediaRecorder(stream, { mimeType: mime });
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+    const draw = setInterval(() => { drawing.fillStyle = '#243751'; drawing.fillRect(0, 0, 320, 180); drawing.fillStyle = '#f9d67a'; drawing.fillRect(Date.now() % 220, 70, 30, 30); }, 100);
+    recorder.start(); await new Promise(resolve => setTimeout(resolve, 1600)); recorder.stop(); await stopped;
+    clearInterval(draw); stream.getTracks().forEach(track => track.stop());
+    return Array.from(new Uint8Array(await new Blob(chunks, { type: mime }).arrayBuffer()));
+  });
+  decoderVideo = Buffer.from(data); assert.ok(decoderVideo.length > 100); return decoderVideo;
+}
+
+test('review: a closed dropdown lets the D-pad return to Play, with explicit choose/commit/cancel', async () => {
+  await login(); await detail(); const quality = page.getByLabel('Streaming quality', { exact: true });
+  await quality.focus(); await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BUTTON');
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /Play|Resume/);
+  await quality.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown');
+  assert.equal(await quality.inputValue(), '4000000');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown');
+  assert.equal(await page.getByLabel('Audio', { exact: true }).evaluate(node => node === document.activeElement), true);
+  await quality.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Escape');
+  assert.equal(await quality.inputValue(), '4000000');
+  assert.equal(await page.getByRole('heading', { name: movie.Name, exact: true }).count(), 1);
+});
+test('review: selected audio and subtitles are scoped to the displayed media source', async () => {
+  await login(); await detail(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  const request = await waitRequest('/Items/movie-1/PlaybackInfo', 'POST');
+  assert.equal(request.body.MediaSourceId, 'source'); assert.equal(request.body.AudioStreamIndex, 3); assert.equal(request.body.SubtitleStreamIndex, 2);
+  await waitRequest('/Sessions/Playing');
+  assert.equal(new URL(await page.locator('#video').evaluate(node => node.src)).searchParams.get('AudioStreamIndex'), '3');
+});
+test('review: media-source discovery pins playback even when item details omit sources', async () => {
+  fixture.noItemSources = true; await login(); await detail();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  const request = await waitRequest('/Items/movie-1/PlaybackInfo', 'POST');
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/PlaybackInfo') && req.method === 'GET'), true);
+  assert.equal(request.body.MediaSourceId, 'source');
+});
+test('review: explicit audio never falls through to an unmodified direct-play file', () => {
+  const options = { bitrate: 8000000, compatibility: false, audio: 3, subtitle: -1, mediaSourceId: 'source' };
+  const body = C.playbackRequest('viewer', options, true);
+  assert.equal(body.EnableDirectPlay, false); assert.equal(body.AllowVideoStreamCopy, true); assert.equal(body.MediaSourceId, 'source');
+  assert.throws(() => C.playbackRequest('viewer', { ...options, mediaSourceId: undefined }, true));
+  const info = { MediaSources: [{ Id: 'source', SupportsDirectPlay: true, TranscodingUrl: '/Videos/id/master.m3u8?AudioStreamIndex=3' }] };
+  const result = C.playbackSource(info, 'https://server.example', 'id', token, 'device', options);
+  assert.equal(result.method, 'Transcode'); assert.match(result.url, /AudioStreamIndex=3/);
+  assert.throws(() => C.playbackSource({ MediaSources: [{ Id: 'other', SupportsDirectPlay: true, TranscodingUrl: '/Videos/id/master.m3u8' }] }, 'https://server.example', 'id', token, 'device', options));
+});
+for (const codec of ['aac', 'mp3']) {
+  test(`review: Default audio honors a preferred secondary ${codec} track`, async () => {
+    fixture.defaultAudioIndex = 3; fixture.defaultAudioCodec = codec; await login(); await detail();
+    assert.equal(await page.getByLabel('Audio', { exact: true }).inputValue(), '');
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+    const report = await waitStarts(1), stream = new URL(await page.locator('#video').evaluate(node => node.src));
+    assert.equal(report.body.AudioStreamIndex, 3); assert.equal(stream.searchParams.get('AudioStreamIndex'), '3');
+    assert.equal(report.body.PlayMethod, 'Transcode');
+    // Default remains automatic so the server can honor the user's preferences.
+    assert.equal((await waitRequest('/Items/movie-1/PlaybackInfo', 'POST')).body.AudioStreamIndex, undefined);
+  });
+}
+test('review: Default audio keeps direct play for the primary track', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  const report = await waitStarts(1); assert.equal(report.body.PlayMethod, 'DirectPlay');
+  assert.equal(new URL(await page.locator('#video').evaluate(node => node.src)).pathname, '/Videos/movie-1/stream');
+});
+test('review: stopping at 42 seconds resumes at 42 and start-over still starts at zero', async () => {
+  await login(); await detail(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await page.getByRole('button', { name: 'Forward 30s', exact: true }).click();
+  await page.waitForFunction(() => document.getElementById('video').currentTime === 42); await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).click();
+  assert.equal((await waitStarts(2)).body.PositionTicks, 420000000);
+  assert.equal(await page.locator('#video').evaluate(node => node.currentTime), 42);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByLabel('Streaming quality', { exact: true }).inputValue(), '4000000');
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  assert.equal((await waitStarts(3)).body.PositionTicks, 0); await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Play from beginning', exact: true }).isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play');
+});
+test('review: finishing a title clears the old resume point', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await page.evaluate(() => { const video = document.getElementById('video'); video.currentTime = 180; video.dispatchEvent(new Event('ended')); });
+  assert.equal((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks, 1800000000);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  assert.equal((await waitStarts(2)).body.PositionTicks, 0);
+});
+async function mockFullscreen(mode, failure) {
+  await page.evaluate(({ mode, failure }) => {
+    const player = document.getElementById('player'), video = document.getElementById('video');
+    const state = window.__fullscreenFixture = { active: false, exits: 0, correctReceiver: false, beforeHide: false };
+    const api = {
+      standard: ['fullscreenElement', 'requestFullscreen', 'exitFullscreen'],
+      webkit: ['webkitFullscreenElement', 'webkitRequestFullscreen', 'webkitExitFullscreen'],
+      'webkit-old': ['webkitCurrentFullScreenElement', 'webkitRequestFullScreen', 'webkitCancelFullScreen'],
+      mozilla: ['mozFullScreenElement', 'mozRequestFullScreen', 'mozCancelFullScreen'],
+      video: ['webkitDisplayingFullscreen', 'webkitEnterFullscreen', 'webkitExitFullscreen'],
+      'video-old': ['webkitDisplayingFullscreen', 'webkitEnterFullScreen', 'webkitExitFullScreen']
+    }[mode];
+    for (const name of ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen']) { Object.defineProperty(player, name, { configurable: true, value: undefined }); }
+    for (const name of ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen', 'mozCancelFullScreen']) { Object.defineProperty(document, name, { configurable: true, value: undefined }); }
+    for (const name of ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'webkitExitFullscreen', 'webkitExitFullScreen']) { Object.defineProperty(video, name, { configurable: true, value: undefined }); }
+    for (const name of ['fullscreenElement', 'webkitFullscreenElement', 'webkitCurrentFullScreenElement', 'mozFullScreenElement']) {
+      Object.defineProperty(document, name, { configurable: true, get: () => name === api[0] && state.active ? player : null });
+    }
+    Object.defineProperty(video, 'webkitDisplayingFullscreen', { configurable: true, get: () => api[0] === 'webkitDisplayingFullscreen' && state.active });
+    const owner = mode.indexOf('video') === 0 ? video : document, entry = owner === video ? video : player;
+    Object.defineProperty(entry, api[1], { configurable: true, value: function () { state.active = true; } });
+    Object.defineProperty(owner, api[2], { configurable: true, value: function () {
+      state.exits++; state.correctReceiver = this === owner; state.beforeHide = !player.hidden && !!video.src;
+      if (failure === 'throw') throw new Error('Fullscreen exit denied');
+      if (failure === 'reject') return Promise.reject(new Error('Fullscreen exit denied'));
+      state.active = false;
+    } });
+  }, { mode, failure });
+}
+for (const [mode, trigger] of [['standard', 'stop'], ['webkit', 'back'], ['webkit-old', 'stop'], ['mozilla', 'error'], ['video', 'ended'], ['video-old', 'stop']]) {
+  test(`review: ${mode} fullscreen exits before playback cleanup on ${trigger}`, async () => {
+    await login(); await detail(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await mockFullscreen(mode); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    if (trigger === 'stop') { await page.getByRole('button', { name: 'Stop', exact: true }).click(); }
+    else if (trigger === 'back') { await page.keyboard.press('Escape'); }
+    else { await page.evaluate(event => document.getElementById('video').dispatchEvent(new Event(event)), trigger); }
+    await waitRequest('/Sessions/Playing/Stopped');
+    assert.deepEqual(await page.evaluate(() => window.__fullscreenFixture), { active: false, exits: 1, correctReceiver: true, beforeHide: true });
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(await page.locator('#video').evaluate(node => node.src), '');
+  });
+}
+for (const failure of ['throw', 'reject']) {
+  test(`review: fullscreen exit ${failure} does not interrupt stop cleanup`, async () => {
+    const errors = []; page.on('pageerror', error => errors.push(error.message));
+    await login(); await detail(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await mockFullscreen('standard', failure); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click(); await waitRequest('/Sessions/Playing/Stopped');
+    assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 1);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(await page.locator('#video').evaluate(node => node.src), '');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Resume at 0:12');
+    assert.deepEqual(errors, []);
+  });
+}
+test('review: stopping playback leaves unrelated document fullscreen alone', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await page.evaluate(() => {
+    window.__unrelatedFullscreenExits = 0;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => document.getElementById('header') });
+    document.exitFullscreen = function () { window.__unrelatedFullscreenExits++; };
+  });
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.__unrelatedFullscreenExits), 0);
+});
+test('review: seasons are paged locally because Jellyfin returns every season', async () => {
+  fixture.seasonCount = 30; await login(); await page.getByRole('button', { name: series.Name, exact: true }).click();
+  await page.locator('main .card').first().waitFor(); assert.equal(await page.locator('main .card').count(), 24);
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await page.getByRole('button', { name: 'Season 25', exact: true }).waitFor();
+  assert.equal(await page.locator('main .card').count(), 6);
+  assert.equal(await page.getByRole('button', { name: 'Next page', exact: true }).count(), 0);
+  assert.equal(fixture.requests.filter(req => req.path.endsWith('/Seasons')).every(req => !('StartIndex' in req.query) && !('Limit' in req.query)), true);
+  await page.getByRole('button', { name: 'Previous page', exact: true }).click();
+  await page.getByRole('button', { name: 'Season 1', exact: true }).waitFor();
+});
+test('review: episodes keep server-side paging without slicing a second time', async () => {
+  fixture.episodeCount = 30; await login(); await page.getByRole('button', { name: series.Name, exact: true }).click();
+  await page.getByRole('button', { name: 'Season 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await page.getByRole('button', { name: `${series.Name} · Episode 25`, exact: true }).waitFor();
+  assert.equal(await page.locator('main .card').count(), 6);
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/Episodes') && req.query.StartIndex === '24' && req.query.Limit === '24'), true);
+});
+test('review: cross-origin VTT subtitles load on the real video element', async () => {
+  await context.close(); context = await browser.newContext(); context.setDefaultTimeout(8000); page = await context.newPage();
+  const mediaHost = http.createServer(handler); await new Promise(resolve => mediaHost.listen(0, '127.0.0.1', resolve));
+  try {
+    fixture.allowCors = true; fixture.serverBase = `http://127.0.0.1:${mediaHost.address().port}`;
+    await openLogin(); fixture.video = await makeDecoderVideo(); await login(); await detail();
+    await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+    await page.evaluate(() => { document.getElementById('video').loop = true; });
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+    await page.waitForFunction(() => { const track = document.querySelector('#video track'); return track && track.readyState === 2 && track.track.cues.length === 1; }, null, { timeout: 4000 });
+    assert.equal(await page.locator('#video').evaluate(node => node.crossOrigin), 'anonymous');
+    assert.equal((await waitRequest('/Videos/movie-1/source/Subtitles/2/0/Stream.vtt')).origin, base);
+    await page.keyboard.press('Escape');
+  } finally { await context.close(); await new Promise(resolve => mediaHost.close(resolve)); }
+});
+
+test('server URLs retain base paths and reject credentials, queries and non-HTTP schemes', () => {
+  assert.equal(C.normalizeServer(' https://server.example/jellyfin/Moonfin/Web/ '), 'https://server.example/jellyfin');
+  assert.equal(C.normalizeServer('http://192.168.1.2:8096/web/index.html'), 'http://192.168.1.2:8096');
+  assert.equal(C.normalizeServer('HTTPS://SERVER.example/jellyfin/'), 'https://server.example/jellyfin');
+  assert.equal(C.normalizeServer('http://[::1]:8096'), 'http://[::1]:8096');
+  for (const value of ['javascript:alert(1)', 'https://user:pass@server.example', 'https://server.example?api_key=secret', '//server.example', 'https://server.example:99999', 'https://server.example\\evil']) { assert.throws(() => C.normalizeServer(value)); }
+});
+test('stream authentication stays on the server and replaces all existing token parameters', () => {
+  const value = C.mediaUrl('https://server.example/jellyfin', '/Videos/id/master.m3u8?token=old&api_key=old2&ApiKey=old3&x=1', 'new token');
+  assert.equal(value, 'https://server.example/jellyfin/Videos/id/master.m3u8?x=1&api_key=new%20token');
+  assert.equal(C.mediaUrl('https://server.example/jellyfin', '/jellyfin/Videos/id/stream', 'new'), 'https://server.example/jellyfin/Videos/id/stream?api_key=new');
+  for (const value of ['https://evil.example/video', '//evil.example/video', 'javascript:alert(1)', '/a/../video', '\\evil.example\\video', 'https://server.example/outside/video']) { assert.throws(() => C.mediaUrl('https://server.example/jellyfin', value, token)); }
+});
+test('negotiation restricts direct playback, negotiates HLS and honors compatibility and selected tracks', () => {
+  const options = { bitrate: 4000000, compatibility: true, audio: 3, subtitle: 4, mediaSourceId: 'good' };
+  const request = C.playbackRequest('viewer', options, true);
+  assert.equal(request.EnableDirectPlay, false); assert.equal(request.AllowVideoStreamCopy, false);
+  assert.equal(request.SubtitleStreamIndex, 4); assert.equal(request.AudioStreamIndex, 3);
+  assert.equal(request.DeviceProfile.DirectPlayProfiles.length, 0);
+  assert.equal(request.DeviceProfile.TranscodingProfiles[0].Protocol, 'hls');
+  assert.equal(C.deviceProfile(false, false, 8000000).TranscodingProfiles.length, 0);
+  assert.equal(C.deviceProfile(true, false, 8000000).DirectPlayProfiles[0].VideoCodec, 'h264');
+  const info = { PlaySessionId: 'play', MediaSources: [{ Id: 'bad' }, { Id: 'good', TranscodingUrl: '/Videos/id/master.m3u8' }] };
+  assert.equal(C.playbackSource(info, 'https://server.example', 'id', token, 'device', options).source.Id, 'good');
+  assert.throws(() => C.playbackSource({ ErrorCode: 'NotAllowed' }, 'https://server.example', 'id', token, 'device', options));
+});
+test('playback reports represent zero, resumed and paused positions in Jellyfin ticks', () => {
+  const state = { source: { Id: 'source' }, playSessionId: 'play', method: 'DirectPlay', audio: 1, subtitle: -1 };
+  assert.equal(C.report('id', state, 12.25, true).PositionTicks, 122500000);
+  assert.equal(C.report('id', state, 0, false).PositionTicks, 0);
+  assert.equal(C.report('id', state, -20, false).PositionTicks, 0);
+  assert.equal(C.formatTime(3661), '1:01:01');
+});
+test('remote focus prefers aligned controls over a nearer diagonal control', () => {
+  const current = { left: 0, top: 0, right: 100, bottom: 100 };
+  const rects = [{ left: 110, top: 110, right: 210, bottom: 210 }, { left: 200, top: 0, right: 300, bottom: 100 }];
+  assert.equal(C.nextFocus(current, rects, 'right'), 1);
+  assert.equal(C.nextFocus(current, rects, 'left'), -1);
+});
+test('TV detection supports explicit overrides and avoids ordinary Samsung phone browsers', () => {
+  assert.equal(router.shouldUseTv('SMART-TV Tizen 2.4', '', null), true);
+  assert.equal(router.shouldUseTv('Web0S SmartTV', '?tv=0', null), false);
+  assert.equal(router.shouldUseTv('desktop', '?tv=1', 'full'), true);
+  assert.equal(router.shouldUseTv('Tizen', '', 'full'), false);
+  assert.equal(router.isTvBrowser('Android SamsungBrowser/24 Chrome/120'), false);
+});
+test('all TV entry scripts parse as ES5, including scripts running before Flutter', () => {
+  for (const file of ['web/tv/core.js', 'web/tv/app.js', 'web/tv-router.js']) { acorn.parse(fs.readFileSync(path.join(root, file), 'utf8'), { ecmaVersion: 5 }); }
+  const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
+  for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) { acorn.parse(match[1], { ecmaVersion: 5 }); }
+});
+test('TV browsers redirect before downloading Flutter, with an explicit full-app escape hatch', async () => {
+  await context.setExtraHTTPHeaders({});
+  await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 SMART-TV Tizen 2.4' }));
+  await page.goto(base + '/Moonfin/Web/');
+  await page.waitForURL('**/tv/index.html');
+  await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor();
+  assert.equal(fixture.requests.some(req => req.path.endsWith('flutter_bootstrap.js')), false);
+  await page.getByRole('link', { name: 'Open full Moonfin' }).click();
+  await page.waitForFunction(() => window.__flutterFixtureLoaded === true);
+  assert.match(page.url(), /tv=0/);
+});
+test('password sign-in works with Enter and remembering the TV is optional', async () => {
+  await login(false);
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('moonfin.tv.session.'))), false);
+  assert.equal((await waitRequest('/Users/AuthenticateByName')).body.Username, 'viewer');
+  await page.reload();
+  await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor();
+});
+test('the TV frontend signs in without fetch, Promise, URL or WebAssembly', async () => {
+  await context.addInitScript(() => { window.Promise = undefined; window.URL = undefined; });
+  await login();
+  assert.equal(await page.locator('main .card').count() > 0, true);
+});
+test('Quick Connect completes phone approval and cancel ignores a late response', async () => {
+  await openLogin(); await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).click();
+  await page.getByText('123456', { exact: true }).waitFor(); fixture.pairApproved = true;
+  await page.getByRole('heading', { name: 'What are we watching?' }).waitFor();
+  assert.deepEqual((await waitRequest('/Users/AuthenticateWithQuickConnect')).body, { Secret: 'pair-secret' });
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  fixture.pairDelay = 150;
+  await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.waitForTimeout(250);
+  assert.equal(await page.getByText('123456', { exact: true }).count(), 0);
+});
+test('libraries page in small batches, search works and a series opens seasons and episodes', async () => {
+  await login(); await page.getByRole('button', { name: 'Movies', exact: true }).click();
+  await page.getByRole('button', { name: 'Next page', exact: true }).click();
+  await page.getByText('Page 2', { exact: true }).waitFor();
+  assert.equal(fixture.requests.some(req => req.query.ParentId === 'movies' && req.query.StartIndex === '24' && req.query.Limit === '24'), true);
+  await page.getByRole('button', { name: 'Search', exact: true }).first().click();
+  await page.getByRole('searchbox').fill('horizon'); await page.getByRole('searchbox').press('Enter');
+  await page.getByRole('button', { name: series.Name, exact: true }).click();
+  await page.getByRole('button', { name: 'Season 1', exact: true }).click();
+  await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).click();
+  await page.getByRole('heading', { name: episode.Name, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('heading', { name: 'Season 1', exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement.getAttribute('data-focus-key') === 'episode-1');
+});
+test('remote navigation moves focus out of inputs and follows card geometry', async () => {
+  await openLogin(); await page.getByRole('button', { name: 'Use a password', exact: true }).click();
+  await page.getByLabel('Username', { exact: true }).focus(); await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.name), 'password');
+  await login();
+  await page.locator('main .card').first().focus(); await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), episode.Id);
+});
+test('resume, selected tracks, pause, seek, stop and transcode cleanup reach Jellyfin', async () => {
+  await login(); await detail(); await page.getByLabel('Audio', { exact: true }).selectOption('1');
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
+  const started = await waitRequest('/Sessions/Playing');
+  assert.equal(started.body.PositionTicks, 120000000); assert.equal(started.body.AudioStreamIndex, 1);
+  assert.equal(started.body.SubtitleStreamIndex, -1);
+  await page.getByRole('button', { name: 'Stop', exact: true }).focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-play');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.waitForFunction(() => document.getElementById('toggle-play').textContent === 'Play');
+  const paused = fixture.requests.filter(req => req.path === '/Sessions/Playing/Progress').at(-1);
+  assert.equal(paused.body.IsPaused, true);
+  await page.getByRole('button', { name: 'Forward 30s', exact: true }).click();
+  await page.waitForFunction(() => document.getElementById('video').currentTime === 42);
+  await page.keyboard.press('Escape');
+  assert.equal((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks, 420000000);
+  assert.equal((await waitRequest('/Videos/ActiveEncodings', 'DELETE')).query.playSessionId, 'transcode-session');
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Resume at 0:42');
+});
+test('failed playback offers a real transcode retry and sends its own stopped session', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitRequest('/Sessions/Playing');
+  await page.evaluate(() => { const video = document.getElementById('video'); video.currentTime = 42; video.dispatchEvent(new Event('error')); });
+  await page.getByRole('button', { name: 'Try Compatibility playback', exact: true }).click();
+  await page.waitForFunction(() => !document.getElementById('player').hidden && document.getElementById('video').src.indexOf('master.m3u8') >= 0);
+  const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo'));
+  assert.equal(negotiations.at(-1).body.EnableDirectPlay, false);
+  assert.equal(negotiations.at(-1).body.DeviceProfile.DirectPlayProfiles.length, 0);
+  assert.equal((await waitStarts(2)).body.PositionTicks, 420000000);
+  await page.waitForTimeout(30);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.waitForTimeout(30);
+  assert.equal(fixture.requests.some(req => req.path === '/Videos/ActiveEncodings' && req.method === 'DELETE' && req.query.playSessionId === 'transcode-session'), true);
+});
+test('cancelling a pending playback request cannot reopen the player', async () => {
+  fixture.playbackDelay = 200; await login(); await detail();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitRequest('/Items/movie-1/PlaybackInfo'); await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(fixture.requests.some(req => req.path === '/Sessions/Playing'), false);
+  assert.equal(await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).isVisible(), true);
+});
+test('Chromium loads HLS lazily instead of trusting a native-HLS claim', async () => {
+  fixture.fakeHls = true;
+  await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/150 Safari/537.36' }));
+  await login();
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/hls.min.js')), false);
+  await detail(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitRequest('/Sessions/Playing');
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/hls.min.js')), true);
+  assert.equal(await page.evaluate(() => !!window.__fixtureHls), true);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.__fixtureHlsDestroyed), true);
+});
+test('real HTML video decodes an H.264 MP4 and reports its actual played position', async () => {
+  await context.close();
+  context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); context.setDefaultTimeout(8000);
+  page = await context.newPage(); await openLogin();
+  fixture.video = await makeDecoderVideo();
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitRequest('/Sessions/Playing');
+  await page.waitForFunction(() => document.getElementById('video').currentTime > 0.1 && document.getElementById('video').videoWidth === 320);
+  await page.keyboard.press('Escape');
+  assert.ok((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks > 0);
+});
+test('expired sessions return to sign-in and server metadata is rendered as text', async () => {
+  fixture.hostileTitle = true; await login(); await page.locator('main .card').first().click();
+  await page.getByRole('heading', { name: '<img src=x onerror=alert(1)>', exact: true }).waitFor();
+  assert.equal(await page.locator('main script, main img[src="x"]').count(), 0);
+  fixture.expired = true; await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('moonfin.tv.session.'))), false);
+});
+test('home is readable at 1080p and captures a fixture-only preview', async () => {
+  await page.setViewportSize({ width: 1920, height: 1080 }); await login();
+  await page.getByRole('heading', { name: 'Recently added series', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('main .card').length >= 10);
+  const errors = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, focused: document.activeElement.getAttribute('data-focus-key'), flutter: !!window._flutter }));
+  assert.equal(errors.overflow, false); assert.equal(errors.flutter, false);
+  await page.screenshot({ path: path.join(root, '.context/tv-browser-preview.png'), fullPage: false });
+});

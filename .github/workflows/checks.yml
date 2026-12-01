@@ -63,6 +63,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - uses: actions/setup-node@v4
+        if: matrix.suite == 'web'
+        with:
+          node-version: '22'
+
+      - name: Install TV browser test dependencies
+        if: matrix.suite == 'web'
+        run: npm ci --prefix test/tv-browser --ignore-scripts
+
       # Read from build.yml rather than kept here too, so a Flutter upgrade
       # there can't leave the tests on the old one.
       - name: Read the Flutter version build.yml uses
@@ -147,6 +156,8 @@ jobs:
               # Compile-time browser branches are unreachable from the
               # default VM test platform used by the app shards.
               flutter test --platform chrome --reporter json test/web/pwa_mobile_policy_test.dart test/web/server_select_autoconnect_test.dart test/web/browser_history_test.dart > /tmp/test-results/web.jsonl || status=1
+              npm test --prefix test/tv-browser > /tmp/test-results/tv-browser.tap 2>&1 || status=1
+              cat /tmp/test-results/tv-browser.tap
               ;;
             kotlin)
               # gradlew is gitignored, and only a Flutter build writes it.

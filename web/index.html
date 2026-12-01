@@ -18,6 +18,7 @@
 
   <title>Moonfin</title>
   <link rel="manifest" href="manifest.json">
+  <script src="tv-router.js"></script>
 
   <style>
     html,
@@ -250,6 +251,13 @@
       <div class="moonfin-loader__label">Loading Moonfin</div>
     </div>
   </div>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    if (!window.__moonfinTvRedirect) {
+      var bootstrap = document.createElement('script');
+      bootstrap.src = 'flutter_bootstrap.js';
+      bootstrap.async = true;
+      document.body.appendChild(bootstrap);
+    }
+  </script>
 </body>
 </html>
