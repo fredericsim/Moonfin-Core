@@ -23,19 +23,14 @@ void main() {
 
   tearDown(() => PlatformDetection.setTvMode(false));
 
-  test('offers every button a TV can draw and no others', () async {
+  test('defaults to the enabled buttons a TV can draw', () async {
     expect(visibleOsdButtonIds(prefs), [
       OsdButton.syncPlay.id,
-      OsdButton.favorite.id,
-      OsdButton.speed.id,
       OsdButton.chapters.id,
       OsdButton.episodes.id,
       OsdButton.subtitles.id,
       OsdButton.audio.id,
-      OsdButton.castAndCrew.id,
       OsdButton.quality.id,
-      OsdButton.zoom.id,
-      OsdButton.info.id,
     ]);
   });
 
