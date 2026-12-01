@@ -224,6 +224,7 @@ void main() {
       );
 
       expect(ok, isFalse);
+      expect(repo.committedAuthentication, isNull);
       expect(clientFactory.client.usersApiFake.calls, 1);
       expect(
         clientFactory.client.authApiFake.logoutCalls,
@@ -273,6 +274,7 @@ void main() {
     await serverRepo.started.future;
 
     expect(repo.accountSelectionGeneration, isNull);
+    expect(repo.committedAuthentication, isNull);
     expect(
       await repo.switchCurrentSession(serverId: 'missing', userId: 'user-2'),
       isFalse,

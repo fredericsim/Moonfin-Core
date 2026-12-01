@@ -64,7 +64,7 @@ class AuthRepository {
           password: password,
         );
       }
-      return _handleAuthResult(
+      return await _handleAuthResult(
         result: result,
         client: client,
         serverId: serverId,
@@ -99,7 +99,7 @@ class AuthRepository {
           serverId: serverId,
         );
       }
-      return _handleAuthResult(
+      return await _handleAuthResult(
         result: result,
         client: client,
         serverId: serverId,
@@ -122,6 +122,7 @@ class AuthRepository {
     required MediaServerClient client,
     required String serverId,
     required Future<Map<String, dynamic>> Function() request,
+    String? oidcHandoffToken,
   }) async {
     _stateController.add(const Authenticating());
     try {
@@ -130,6 +131,7 @@ class AuthRepository {
         client: client,
         serverId: serverId,
         fallbackName: '',
+        oidcHandoffToken: oidcHandoffToken,
       );
     } on DioException catch (e) {
       return _handleDioError(e);
@@ -146,6 +148,7 @@ class AuthRepository {
     required MediaServerClient client,
     required String serverId,
     required String fallbackName,
+    String? oidcHandoffToken,
   }) async {
     final accessToken = result['AccessToken'] as String?;
     final userJson = result['User'] as Map<String, dynamic>?;
@@ -172,7 +175,8 @@ class AuthRepository {
     client.accessToken = accessToken;
     client.userId = userId;
 
-    final boundSession = result['SessionInfo'] is Map &&
+    final boundSession =
+        result['SessionInfo'] is Map &&
         client.serverType == ServerType.jellyfin &&
         jellyfinAuthResultMatchesDevice(result, client.deviceInfo);
     final user = PrivateUser(
@@ -180,6 +184,7 @@ class AuthRepository {
       name: userName,
       serverId: serverId,
       accessToken: accessToken,
+      oidcHandoffToken: oidcHandoffToken,
       jellyfinSessionDeviceId: boundSession ? client.deviceInfo.id : null,
       jellyfinSessionClient: boundSession ? client.deviceInfo.appName : null,
       lastUsed: DateTime.now(),

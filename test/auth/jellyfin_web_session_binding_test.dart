@@ -322,7 +322,7 @@ void main() {
     final bound = await bindJellyfinWebSession(
       client: client,
       updateDeviceInfo: (device) => client.deviceInfo = device,
-      user: _user(),
+      user: _user().copyWith(oidcHandoffToken: 'imported-jellyfin-token'),
       saveUser: (user) async {
         expect(client.accessToken, 'imported-jellyfin-token');
         saved = user;
@@ -338,6 +338,19 @@ void main() {
     expect(saved, same(bound));
     expect(bound.id, 'viewer');
     expect(bound.canDownload, isTrue);
+    expect(bound.oidcHandoffToken, 'imported-jellyfin-token');
+    expect(
+      PrivateUser.fromJson(
+        bound.id,
+        bound.serverId,
+        bound.toJson(),
+      ).oidcHandoffToken,
+      'imported-jellyfin-token',
+    );
+    expect(
+      bound.copyWith(accessToken: 'unrelated-token').oidcHandoffToken,
+      isNull,
+    );
     expect(bound.jellyfinSessionDeviceId, client.deviceInfo.id);
     expect(bound.jellyfinSessionDeviceId, isNot(_device.id));
     expect(client.authApi.validTokens, contains('imported-jellyfin-token'));

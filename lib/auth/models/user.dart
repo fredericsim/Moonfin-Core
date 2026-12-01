@@ -21,6 +21,13 @@ class PrivateUser extends User {
   final String serverId;
   final String accessToken;
 
+  /// This exact token completed a session switch; importing a token alone
+  /// does not establish ownership of a staged browser sign-in.
+  final bool sessionCommitted;
+
+  /// Original staged token whose ownership follows a browser-session exchange.
+  final String? oidcHandoffToken;
+
   /// Device identity verified when Jellyfin issued this token. Browser sockets
   /// inherit the token's identity rather than the REST Authorization headers.
   final String? jellyfinSessionDeviceId;
@@ -61,6 +68,8 @@ class PrivateUser extends User {
     required this.serverId,
     required this.accessToken,
     required this.lastUsed,
+    this.sessionCommitted = false,
+    this.oidcHandoffToken,
     this.jellyfinSessionDeviceId,
     this.jellyfinSessionClient,
     this.plexToken,
@@ -75,23 +84,25 @@ class PrivateUser extends User {
   });
 
   Map<String, dynamic> toJson() => {
-        'name': name,
-        'accessToken': accessToken,
-        'jellyfinSessionDeviceId': ?jellyfinSessionDeviceId,
-        'jellyfinSessionClient': ?jellyfinSessionClient,
-        'plexToken': ?plexToken,
-        'lastUsed': lastUsed.toIso8601String(),
-        'imageTag': imageTag,
-        'isAdministrator': isAdministrator,
-        'canDownload': canDownload,
-        'canManageSubtitles': canManageSubtitles,
-        'canManageCollections': canManageCollections,
-        'canManageLiveTv': canManageLiveTv,
-        // Only written for Silo users, so Jellyfin and Emby entries are
-        // exactly what they were.
-        if (siloAccountId != null) 'siloAccountId': siloAccountId,
-        if (siloHasPin) 'siloHasPin': true,
-      };
+    'name': name,
+    'accessToken': accessToken,
+    if (sessionCommitted) 'sessionCommitted': true,
+    'oidcHandoffToken': ?oidcHandoffToken,
+    'jellyfinSessionDeviceId': ?jellyfinSessionDeviceId,
+    'jellyfinSessionClient': ?jellyfinSessionClient,
+    'plexToken': ?plexToken,
+    'lastUsed': lastUsed.toIso8601String(),
+    'imageTag': imageTag,
+    'isAdministrator': isAdministrator,
+    'canDownload': canDownload,
+    'canManageSubtitles': canManageSubtitles,
+    'canManageCollections': canManageCollections,
+    'canManageLiveTv': canManageLiveTv,
+    // Only written for Silo users, so Jellyfin and Emby entries are
+    // exactly what they were.
+    if (siloAccountId != null) 'siloAccountId': siloAccountId,
+    if (siloHasPin) 'siloHasPin': true,
+  };
 
   factory PrivateUser.fromJson(
     String id,
@@ -103,10 +114,13 @@ class PrivateUser extends User {
       name: json['name'] as String? ?? '',
       serverId: serverId,
       accessToken: json['accessToken'] as String? ?? '',
+      sessionCommitted: json['sessionCommitted'] == true,
+      oidcHandoffToken: _nonEmpty(json['oidcHandoffToken']),
       jellyfinSessionDeviceId: _nonEmpty(json['jellyfinSessionDeviceId']),
       jellyfinSessionClient: _nonEmpty(json['jellyfinSessionClient']),
       plexToken: json['plexToken'] as String?,
-      lastUsed: DateTime.tryParse(json['lastUsed'] as String? ?? '') ??
+      lastUsed:
+          DateTime.tryParse(json['lastUsed'] as String? ?? '') ??
           DateTime.now(),
       imageTag: json['imageTag'] as String?,
       isAdministrator: json['isAdministrator'] as bool? ?? false,
@@ -127,6 +141,8 @@ class PrivateUser extends User {
     String? name,
     String? serverId,
     String? accessToken,
+    bool? sessionCommitted,
+    String? oidcHandoffToken,
     String? jellyfinSessionDeviceId,
     String? jellyfinSessionClient,
     String? plexToken,
@@ -145,11 +161,22 @@ class PrivateUser extends User {
       name: name ?? this.name,
       serverId: serverId ?? this.serverId,
       accessToken: accessToken ?? this.accessToken,
-      jellyfinSessionDeviceId: jellyfinSessionDeviceId ??
+      oidcHandoffToken:
+          oidcHandoffToken ??
+          ((accessToken == null || accessToken == this.accessToken)
+              ? this.oidcHandoffToken
+              : null),
+      sessionCommitted:
+          sessionCommitted ??
+          ((accessToken == null || accessToken == this.accessToken) &&
+              this.sessionCommitted),
+      jellyfinSessionDeviceId:
+          jellyfinSessionDeviceId ??
           (accessToken != null && accessToken != this.accessToken
               ? null
               : this.jellyfinSessionDeviceId),
-      jellyfinSessionClient: jellyfinSessionClient ??
+      jellyfinSessionClient:
+          jellyfinSessionClient ??
           (accessToken != null && accessToken != this.accessToken
               ? null
               : this.jellyfinSessionClient),

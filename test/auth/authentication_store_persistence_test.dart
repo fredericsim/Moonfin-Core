@@ -193,4 +193,140 @@ void main() {
     expect(emptyStore.getUsers('server'), isEmpty);
     expect((await _openStore()).getUsers('server'), isEmpty);
   });
+  test(
+    'account selection revisions persist only after successful commits',
+    () async {
+      expect(store.accountSelectionRevision, 0);
+      expect(
+        await store.markSessionCommitted('server', 'viewer', 'wrong-token'),
+        false,
+      );
+      expect(store.accountSelectionRevision, 0);
+      expect(
+        await store.markSessionCommitted('server', 'viewer', 'old-token'),
+        true,
+      );
+      expect((await _openStore()).accountSelectionRevision, 1);
+      await store.recordAccountSelection();
+      expect((await _openStore()).accountSelectionRevision, 2);
+      platform.onWrite = () async => false;
+      await expectLater(store.recordAccountSelection(), throwsStateError);
+      await expectLater(
+        store.markSessionCommitted('server', 'viewer', 'old-token'),
+        throwsStateError,
+      );
+      expect(store.accountSelectionRevision, 2);
+      expect((await _openStore()).accountSelectionRevision, 2);
+    },
+  );
+
+  test(
+    'queued rollback preserves a profile committed with the same token',
+    () async {
+      final imported = _replacement();
+      await store.putUser(imported);
+      final writing = Completer<void>();
+      final persist = Completer<bool>();
+      platform.onWrite = () {
+        writing.complete();
+        return persist.future;
+      };
+      final committing = store.markSessionCommitted(
+        'server',
+        'viewer',
+        'new-token',
+      );
+      await writing.future;
+      final rollback = store.putUserIfTokenMatches(
+        _user('viewer'),
+        'new-token',
+      );
+      platform.onWrite = null;
+      persist.complete(true);
+      expect(await committing, true);
+      await rollback;
+      for (final source in [store, await _openStore()]) {
+        final profile = source.getUser('server', 'viewer')!;
+        expect(profile.accessToken, 'new-token');
+        expect(profile.sessionCommitted, true);
+        expect(profile.jellyfinSessionDeviceId, 'new-device');
+        expect(profile.jellyfinSessionClient, 'Moonfin for Web');
+      }
+    },
+  );
+
+  for (final action in ['remove', 'restore', 'commit']) {
+    test(
+      'queued handoff $action rechecks the token after a newer write',
+      () async {
+        final writing = Completer<void>();
+        final persist = Completer<bool>();
+        platform.onWrite = () {
+          writing.complete();
+          return persist.future;
+        };
+        final saving = store.putUser(_replacement());
+        await writing.future;
+        Future<void>? cleanup;
+        Future<bool>? committing;
+        switch (action) {
+          case 'remove':
+            cleanup = store.removeUserIfTokenMatches(
+              'server',
+              'viewer',
+              'old-token',
+            );
+          case 'restore':
+            cleanup = store.putUserIfTokenMatches(_user('viewer'), 'old-token');
+          case 'commit':
+            committing = store.markSessionCommitted(
+              'server',
+              'viewer',
+              'old-token',
+            );
+        }
+        platform.onWrite = null;
+        persist.complete(true);
+        await saving;
+        if (committing != null) {
+          expect(await committing, false);
+        } else {
+          await cleanup;
+        }
+        final current = (await _openStore()).getUser('server', 'viewer')!;
+        expect(current.accessToken, 'new-token');
+        expect(current.jellyfinSessionDeviceId, 'new-device');
+        expect(current.sessionCommitted, false);
+      },
+    );
+    test(
+      'failed handoff $action does not publish credential changes',
+      () async {
+        platform.onWrite = () async => false;
+        switch (action) {
+          case 'remove':
+            await expectLater(
+              store.removeUserIfTokenMatches('server', 'viewer', 'old-token'),
+              throwsStateError,
+            );
+          case 'restore':
+            await expectLater(
+              store.putUserIfTokenMatches(_replacement(), 'old-token'),
+              throwsStateError,
+            );
+          case 'commit':
+            await expectLater(
+              store.markSessionCommitted('server', 'viewer', 'old-token'),
+              throwsStateError,
+            );
+        }
+        for (final source in [store, await _openStore()]) {
+          final current = source.getUser('server', 'viewer')!;
+          expect(current.accessToken, 'old-token');
+          expect(current.jellyfinSessionDeviceId, isNull);
+          expect(current.sessionCommitted, false);
+        }
+      },
+    );
+  }
 }

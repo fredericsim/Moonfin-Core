@@ -11,6 +11,7 @@ class OidcProvider {
   final String buttonColor;
   final String buttonIcon;
   final Uri startUri;
+  final bool supportsPwaHandoff;
 
   const OidcProvider({
     required this.id,
@@ -18,6 +19,7 @@ class OidcProvider {
     required this.buttonColor,
     required this.buttonIcon,
     required this.startUri,
+    this.supportsPwaHandoff = false,
   });
 
   String get effectiveDisplayName {
@@ -86,9 +88,14 @@ List<OidcProvider> parseOidcProviders(
       '$base/sso/OIDC/Start/${Uri.encodeComponent(id)}',
     );
 
+    final handoffVersion = map['PwaHandoffVersion'] ?? map['pwaHandoffVersion'];
     providers.add(
       OidcProvider(
         id: id,
+        supportsPwaHandoff:
+            (map['PwaHandoff'] ?? map['pwaHandoff']) == true &&
+            handoffVersion is int &&
+            handoffVersion >= 2,
         displayName: displayName,
         buttonColor: _stringValue(map, 'ButtonColor', 'buttonColor'),
         buttonIcon: _stringValue(map, 'ButtonIcon', 'buttonIcon'),
