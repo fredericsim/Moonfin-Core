@@ -107,6 +107,32 @@ memory limits still need testing on real hardware. ES5 parsing checks do not pro
 that a particular TV can decode a stream. Native TV app playback APIs are not
 available simply by visiting this page.
 
+### Diagnosing a playback failure
+
+Playback errors include a persistent **TV player diagnostics v1** block. It records
+the media error code before unloading the video, the selected player (native file,
+native HLS or hls.js), playback method, quality, compatibility choice, page/server
+protocols and media readiness. hls.js failures also report library error identifiers
+and an HTTP status when available. Raw error messages, media URLs, responses and
+access tokens are excluded. Share the block when reporting a physical-TV failure.
+
+Native media error codes distinguish an aborted load (1), network failure (2),
+decode failure (3) and rejected source (4). They do not identify the precise cause:
+in particular, a rejected source can involve either its format or media connection.
+Native playback does not expose an HTTP status to this client. An unsupported
+`play()` error is reported immediately; an autoplay permission rejection still
+offers the Play button.
+
+An HTTP server address cannot be used from an HTTPS page. For a local HTTP test,
+both the browser address bar and the selected Jellyfin server must use HTTP. The
+default server configuration may still select the public HTTPS server even when
+the page is opened locally. If the TV upgrades the page to HTTPS, that test cannot
+isolate the HTTPS media path.
+
+The TV entry versions its script and stylesheet URLs for this diagnostics update,
+so a freshly loaded HTML page requests fresh assets. A cached HTML page can still
+need reloading; look for the diagnostics version in the error block to confirm.
+
 ## Building and deploying
 
 The existing `flutter build web` copies `web/tv/` and `web/tv-router.js` into its

@@ -12,6 +12,7 @@
   var progressTimer = null, controlsTimer = null, noticeTimer = null, hls = null;
   var lastPlayerFocus = null, playbackStarted = false, pendingSeek = 0, lastPosition = 0;
   var playerOptions = null, bufferingTimer = null, detailPlayback = null;
+  var playbackTransport = 'Not attached', playbackErrorBox = null;
   var fieldId = 0, selectEdit = null;
   var deviceId = readStore('moonfin.tv.device') || ('tv-' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).substring(2, 12));
   writeStore('moonfin.tv.device', deviceId);
@@ -490,6 +491,8 @@
   function setPlayerState(text) { document.getElementById('player-state').textContent = text; if (text) { showControls(); } }
   function startPlayback(item, options) {
     stopPlayback(false); var current = ++playGeneration;
+    if (playbackErrorBox && playbackErrorBox.parentNode) { playbackErrorBox.parentNode.removeChild(playbackErrorBox); } playbackErrorBox = null;
+    playbackTransport = 'Not attached';
     lastPlayerFocus = document.activeElement; playerOptions = options; playbackItem = item; playbackStarted = false;
     pendingSeek = options.position; lastPosition = options.position;
     player.hidden = false; document.body.className = 'playing'; video.tabIndex = -1;
@@ -541,15 +544,31 @@
   }
   function attachStream(url, current) {
     var isHls = /\.m3u8(?:\?|$)/i.test(url), useNativeHls = nativeHls();
+    playbackTransport = isHls ? (useNativeHls ? 'Native HLS' : 'HLS via hls.js') : 'Native file';
     function begin() {
       if (current !== playGeneration) { return; }
       if (isHls && !useNativeHls) {
         if (!window.Hls || !window.Hls.isSupported()) { playbackError('This browser cannot play the server’s HLS stream. Try direct playback or an installed TV app.'); return; }
         hls = new window.Hls({ enableWorker: false, maxBufferLength: 30, backBufferLength: 15 });
-        hls.on(window.Hls.Events.ERROR, function (event, data) { if (current === playGeneration && data && data.fatal) { playbackError('The stream could not load. Check server transcoding, or try Compatibility playback.'); } });
+        hls.on(window.Hls.Events.ERROR, function (event, data) {
+          if (current !== playGeneration || !data || !data.fatal) { return; }
+          // Only include library-defined identifiers, never raw error messages,
+          // responses or URLs: those can contain the user's media access token.
+          function known(values, value) {
+            var key;
+            for (key in values) { if (Object.prototype.hasOwnProperty.call(values, key) && values[key] === value) { return value; } }
+            return 'unknown';
+          }
+          var details = 'HLS: ' + known(window.Hls.ErrorTypes || {}, data.type) + ' / ' + known(window.Hls.ErrorDetails || {}, data.details);
+          var status = data.response && data.response.code;
+          if (typeof status === 'number' && status >= 100 && status <= 599 && status === Math.floor(status)) { details += ' / HTTP ' + status; }
+          playbackError('The stream could not load. Check server transcoding, or try Compatibility playback.', details);
+        });
         hls.loadSource(url); hls.attachMedia(video);
       } else { video.src = url; video.load(); }
+      if (current !== playGeneration) { return; }
       setPlayerState('Loading video…'); playVideo();
+      if (current !== playGeneration) { return; }
       clearTimeout(bufferingTimer); bufferingTimer = setTimeout(function () {
         if (current === playGeneration && !playbackStarted) { playbackError('The video did not start. Try a lower quality or Compatibility playback, and check the server’s transcoding settings.'); }
       }, 45000);
@@ -562,10 +581,17 @@
   }
   function playVideo() {
     var current = playGeneration;
+    function failed(error) {
+      if (current !== playGeneration || player.hidden || (error && error.name === 'AbortError')) { return; }
+      if (error && (error.name === 'NotSupportedError' || error.name === 'SecurityError')) {
+        playbackError(error.name === 'NotSupportedError' ? 'This browser rejected the video stream.' : 'The browser blocked access to the video stream.', 'Play: ' + error.name); return;
+      }
+      setPlayerState('Press Play to start the video.'); document.getElementById('toggle-play').textContent = 'Play'; focus(document.getElementById('toggle-play'));
+    }
     try {
       var promise = video.play();
-      if (promise && promise['catch']) { promise['catch'](function (error) { if (current === playGeneration && !player.hidden && error.name !== 'AbortError') { setPlayerState('Press Play to start the video.'); document.getElementById('toggle-play').textContent = 'Play'; focus(document.getElementById('toggle-play')); } }); }
-    } catch (ignore) { setPlayerState('Press Play to start the video.'); }
+      if (promise && promise['catch']) { promise['catch'](failed); }
+    } catch (error) { failed(error); }
   }
   function sendReport(kind, done) {
     if (!playback || !playbackItem || !session || !playbackStarted) { if (done) { done(); } return; }
@@ -618,10 +644,23 @@
     pendingSeek = 0; lastPosition = 0; document.body.className = '';
     if (returnFocus) { focus(lastPlayerFocus && lastPlayerFocus.getClientRects().length ? lastPlayerFocus : detailPlayback ? detailPlayback.button : main); }
   }
-  function playbackError(message) {
+  function playbackError(message, extra) {
     var item = playbackItem, options = playerOptions;
+    // Snapshot before stopPlayback unloads the media and clears its error state.
+    var codes = ['No media error reported', 'MEDIA_ERR_ABORTED (1)', 'MEDIA_ERR_NETWORK (2)', 'MEDIA_ERR_DECODE (3)', 'MEDIA_ERR_SRC_NOT_SUPPORTED (4)'];
+    var code = video.error && video.error.code;
+    var details = [
+      'TV player diagnostics v1',
+      'Media: ' + (codes[code] || codes[0]),
+      'Player: ' + playbackTransport + ' / ' + (playback ? playback.method : 'Not negotiated'),
+      'Compatibility: ' + (options && options.compatibility ? 'on' : 'off') + ' / Quality: ' + (options ? options.bitrate / 1000000 + ' Mbps' : 'unknown'),
+      'Connection: page ' + window.location.protocol + ' / server ' + (server.indexOf('https:') === 0 ? 'https:' : 'http:'),
+      'Media state: network ' + video.networkState + ' / ready ' + video.readyState
+    ];
+    if (extra) { details.push(extra); }
     stopPlayback(true); showNotice(message);
-    var box = errorBox(main, message);
+    var box = errorBox(main, message); playbackErrorBox = box;
+    box.appendChild(el('pre', 'playback-details', details.join('\n')));
     if (item && options && !options.compatibility && canHls()) {
       box.appendChild(button('Try Compatibility playback', function () { options.compatibility = true; startPlayback(item, options); }, 'primary'));
     }
@@ -672,7 +711,16 @@
     document.getElementById('timeline-progress').style.width = (duration ? Math.min(100, video.currentTime / duration * 100) : 0) + '%';
   });
   video.addEventListener('ended', function () { stopPlayback(true, true); showNotice('Finished playing.'); });
-  video.addEventListener('error', function () { if (!player.hidden && playback) { playbackError('This browser could not play the video. Try Compatibility playback or a lower streaming quality.'); } });
+  video.addEventListener('error', function () {
+    if (player.hidden || !playback) { return; }
+    var messages = {
+      1: 'The browser aborted video loading.',
+      2: 'The browser could not download the video stream. Check the connection and server access.',
+      3: 'The browser could not decode the video. Try Compatibility playback or a lower streaming quality.',
+      4: 'The browser rejected the video source. Its format or media connection may be unsupported.'
+    };
+    playbackError(messages[video.error && video.error.code] || 'This browser could not play the video. Try Compatibility playback or a lower streaming quality.');
+  });
   player.addEventListener('mousemove', showControls);
   player.addEventListener('click', function (event) { if (event.target === video) { showControls(); focus(document.getElementById('toggle-play')); } });
   // Best effort on tab close: beacon uses a query token because it cannot set an auth header.

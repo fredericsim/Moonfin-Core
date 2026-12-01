@@ -44,7 +44,7 @@ function handler(req, res) {
     }
     if (url.pathname === '/Moonfin/Web/vendor/hls/hls.min.js' && fixture.fakeHls) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' });
-      res.end('window.Hls = function () { window.__fixtureHls = this; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.prototype.on = function () {}; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'); return;
+      res.end('window.Hls = function () { window.__fixtureHls = this; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.ErrorTypes = { NETWORK_ERROR: "networkError" }; Hls.ErrorDetails = { MANIFEST_LOAD_ERROR: "manifestLoadError" }; Hls.prototype.on = function (event, handler) { this.onError = handler; }; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'); return;
     }
     if (url.pathname.indexOf('/Moonfin/Web/') === 0) {
       const relative = url.pathname.substring('/Moonfin/Web/'.length) || 'index.html';
@@ -507,6 +507,7 @@ test('failed playback offers a real transcode retry and sends its own stopped se
   await page.evaluate(() => { const video = document.getElementById('video'); video.currentTime = 42; video.dispatchEvent(new Event('error')); });
   await page.getByRole('button', { name: 'Try Compatibility playback', exact: true }).click();
   await page.waitForFunction(() => !document.getElementById('player').hidden && document.getElementById('video').src.indexOf('master.m3u8') >= 0);
+  assert.equal(await page.locator('.playback-details').count(), 0);
   const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo'));
   assert.equal(negotiations.at(-1).body.EnableDirectPlay, false);
   assert.equal(negotiations.at(-1).body.DeviceProfile.DirectPlayProfiles.length, 0);
@@ -515,6 +516,88 @@ test('failed playback offers a real transcode retry and sends its own stopped se
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.waitForTimeout(30);
   assert.equal(fixture.requests.some(req => req.path === '/Videos/ActiveEncodings' && req.method === 'DELETE' && req.query.playSessionId === 'transcode-session'), true);
+});
+for (const [code, name, explanation] of [
+  [1, 'MEDIA_ERR_ABORTED', 'aborted video loading'],
+  [2, 'MEDIA_ERR_NETWORK', 'could not download'],
+  [3, 'MEDIA_ERR_DECODE', 'could not decode'],
+  [4, 'MEDIA_ERR_SRC_NOT_SUPPORTED', 'rejected the video source']
+]) {
+  test(`native playback preserves ${name} diagnostics before unloading without exposing tokens`, async () => {
+    await login(); await detail();
+    await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+    await page.getByLabel('Streaming quality', { exact: true }).selectOption('2000000');
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+    await waitStarts(1);
+    await page.evaluate(code => {
+      const video = document.getElementById('video');
+      Object.defineProperty(video, 'error', { configurable: true, get() { return this.__error; } });
+      video.__error = { code, message: 'Secret URL: https://example/videos/master.m3u8?ApiKey=fixture-token' };
+      const load = video.load;
+      video.load = function () { this.__error = null; load.call(this); };
+      video.dispatchEvent(new Event('error'));
+    }, code);
+    const details = await page.locator('.playback-details').innerText();
+    assert.match(details, new RegExp(`${name} \\(${code}\\)`));
+    assert.match(details, /Player: Native HLS \/ Transcode/);
+    assert.match(details, /Compatibility: on \/ Quality: 2 Mbps/);
+    assert.match(details, /Connection: page http: \/ server http:/);
+    assert.doesNotMatch(await page.getByRole('alert').innerText(), /fixture-token|ApiKey|Secret URL|master\.m3u8/);
+    assert.match(await page.getByRole('alert').innerText(), new RegExp(explanation));
+    assert.equal(await page.locator('#video').evaluate(video => video.error), null);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    await waitRequest('/Videos/ActiveEncodings', 'DELETE');
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    assert.equal(await page.locator('.playback-details').count(), 0);
+  });
+}
+for (const synchronous of [false, true]) {
+  test(`unsupported video ${synchronous ? 'throws' : 'rejects'} with useful details instead of an autoplay prompt`, async () => {
+    await login(); await detail();
+    await page.evaluate(synchronous => {
+      HTMLMediaElement.prototype.play = function () {
+        const error = new DOMException('Secret URL: ?ApiKey=fixture-token', 'NotSupportedError');
+        if (synchronous) throw error;
+        return Promise.reject(error);
+      };
+    }, synchronous);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+    await page.locator('.playback-details').waitFor();
+    assert.match(await page.getByRole('alert').innerText(), /Play: NotSupportedError/);
+    assert.doesNotMatch(await page.getByRole('alert').innerText(), /fixture-token|ApiKey/);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.requests.some(req => req.path === '/Sessions/Playing'), false);
+    await waitRequest('/Videos/ActiveEncodings', 'DELETE');
+  });
+}
+test('autoplay permission rejection still offers Play without treating it as a stream failure', async () => {
+  await login(); await detail();
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.play = function () { return Promise.reject(new DOMException('Gesture required', 'NotAllowedError')); };
+  });
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  assert.match(await page.locator('#player-state').innerText(), /Press Play/);
+  assert.equal(await page.locator('#player').isVisible(), true);
+  assert.equal(await page.locator('.playback-details').count(), 0);
+});
+test('fatal hls.js errors show library identifiers and HTTP status without raw responses or URLs', async () => {
+  fixture.fakeHls = true;
+  await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/150 Safari/537.36' }));
+  await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1);
+  await page.evaluate(() => window.__fixtureHls.onError('error', {
+    fatal: true, type: 'networkError', details: 'manifestLoadError',
+    response: { code: 401, url: '?ApiKey=fixture-token', text: 'fixture-token' },
+    error: { message: 'fixture-token' }
+  }));
+  const details = await page.locator('.playback-details').innerText();
+  assert.match(details, /HLS: networkError \/ manifestLoadError \/ HTTP 401/);
+  assert.match(details, /Player: HLS via hls.js/);
+  assert.doesNotMatch(details, /fixture-token|ApiKey/);
+  assert.equal(await page.evaluate(() => window.__fixtureHlsDestroyed), true);
 });
 test('native HLS, artwork and subtitles authenticate with legacy authorization disabled', async () => {
   await login(); await detail();
