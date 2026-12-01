@@ -87,9 +87,15 @@ Importing a different token clears that token's ownership marker until its own
 switch completes. Rejected imports restore the previous
 client and current-user state before revoking the rejected token; a prior saved
 token for the same profile is restored when it was overwritten by that import.
-Client restoration compares the underlying online client, so replacing its
-connectivity wrapper during session switching does not leave revoked credentials
-in the active client. Newer tokens and committed handoffs retain their ownership.
+Client restoration covers active and factory-cached online clients, including
+first login and failures before the new client becomes active. It restores the
+previous connection or clears the rejected credentials before revoking them.
+Browser-session binding retains the original handoff token as ownership metadata
+on a replacement token. The pending journal records issued tokens before a
+completion lease ends, so retries and cold-start cleanup can restore the original
+profile and revoke both unused sessions. A successfully adopted replacement and
+unrelated newer tokens remain intact. These optional local metadata fields are
+additive; there is no bulk migration or backfill.
 Rollback snapshots the target saved profile independently of the current user,
 so an inactive profile's prior token and metadata are preserved too. Rejected
 requests are retired before rollback yields and stay locked through rollback,
@@ -146,7 +152,8 @@ they do not prove real Google account-session reuse or physical-device behavior.
 Observed local results:
 
 - The auth/login/web regression suite passed: **287 passed, one skipped**.
-- The latest focused sign-in, session, and storage suite passed: **229 passed**, covering
+- The latest focused sign-in, session, and storage suite passed: **277 passed**, covering
+  first login and cross-server rollback, rotated-token ownership and recovery,
   partial selector recovery, interrupted/failed profile removal, concurrent
   profile adoption, cold-restart rollback and account selection, interrupted cleanup,
   queued persistence, browser-session binding, interrupted-import rollback and expiry during another screen's lease,

@@ -111,6 +111,7 @@ class _Auth extends Fake implements AuthRepository {
     required MediaServerClient client,
     required String serverId,
     required Future<Map<String, dynamic>> Function() request,
+    String? oidcHandoffToken,
   }) async {
     calls++;
     await request();
@@ -235,6 +236,8 @@ class _Factory extends Fake implements MediaServerClientFactory {
   _Factory(this.api) : client = _Client(api);
   final _Api api;
   final _Client client;
+  @override
+  MediaServerClient? getClientIfExists(String serverId) => client;
   @override
   DeviceInfo get deviceInfo => const DeviceInfo(
     id: 'test',

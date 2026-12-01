@@ -108,6 +108,8 @@ class _HandoffAdapter implements HttpClientAdapter {
 class _Factory extends Fake implements MediaServerClientFactory {
   final client = _Client();
   @override
+  MediaServerClient? getClientIfExists(String serverId) => client;
+  @override
   DeviceInfo get deviceInfo => _device;
   @override
   MediaServerClient getClient({
@@ -132,6 +134,7 @@ class _Auth extends Fake implements AuthRepository {
     required MediaServerClient client,
     required String serverId,
     required Future<Map<String, dynamic>> Function() request,
+    String? oidcHandoffToken,
   }) async {
     calls++;
     received = await request();

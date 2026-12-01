@@ -111,6 +111,7 @@ Future<PrivateUser> bindJellyfinWebSession({
 
     final boundUser = user.copyWith(
       accessToken: token,
+      oidcHandoffToken: user.oidcHandoffToken,
       jellyfinSessionDeviceId: exchangeDevice.id,
       jellyfinSessionClient: exchangeDevice.appName,
     );

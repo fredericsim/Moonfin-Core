@@ -728,6 +728,7 @@ class _LoginScreenState extends State<LoginScreen> {
         client: client,
         serverId: server.id,
         request: () async => result,
+        oidcHandoffToken: credentials.accessToken,
       );
       if (!mounted) return false;
       if (authResult is! Authenticated) {

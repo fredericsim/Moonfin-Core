@@ -25,6 +25,9 @@ class PrivateUser extends User {
   /// does not establish ownership of a staged browser sign-in.
   final bool sessionCommitted;
 
+  /// Original staged token whose ownership follows a browser-session exchange.
+  final String? oidcHandoffToken;
+
   /// Device identity verified when Jellyfin issued this token. Browser sockets
   /// inherit the token's identity rather than the REST Authorization headers.
   final String? jellyfinSessionDeviceId;
@@ -66,6 +69,7 @@ class PrivateUser extends User {
     required this.accessToken,
     required this.lastUsed,
     this.sessionCommitted = false,
+    this.oidcHandoffToken,
     this.jellyfinSessionDeviceId,
     this.jellyfinSessionClient,
     this.plexToken,
@@ -83,6 +87,7 @@ class PrivateUser extends User {
     'name': name,
     'accessToken': accessToken,
     if (sessionCommitted) 'sessionCommitted': true,
+    'oidcHandoffToken': ?oidcHandoffToken,
     'jellyfinSessionDeviceId': ?jellyfinSessionDeviceId,
     'jellyfinSessionClient': ?jellyfinSessionClient,
     'plexToken': ?plexToken,
@@ -110,6 +115,7 @@ class PrivateUser extends User {
       serverId: serverId,
       accessToken: json['accessToken'] as String? ?? '',
       sessionCommitted: json['sessionCommitted'] == true,
+      oidcHandoffToken: _nonEmpty(json['oidcHandoffToken']),
       jellyfinSessionDeviceId: _nonEmpty(json['jellyfinSessionDeviceId']),
       jellyfinSessionClient: _nonEmpty(json['jellyfinSessionClient']),
       plexToken: json['plexToken'] as String?,
@@ -136,6 +142,7 @@ class PrivateUser extends User {
     String? serverId,
     String? accessToken,
     bool? sessionCommitted,
+    String? oidcHandoffToken,
     String? jellyfinSessionDeviceId,
     String? jellyfinSessionClient,
     String? plexToken,
@@ -154,6 +161,11 @@ class PrivateUser extends User {
       name: name ?? this.name,
       serverId: serverId ?? this.serverId,
       accessToken: accessToken ?? this.accessToken,
+      oidcHandoffToken:
+          oidcHandoffToken ??
+          ((accessToken == null || accessToken == this.accessToken)
+              ? this.oidcHandoffToken
+              : null),
       sessionCommitted:
           sessionCommitted ??
           ((accessToken == null || accessToken == this.accessToken) &&

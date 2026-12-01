@@ -5,8 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
+import 'package:server_jellyfin/server_jellyfin.dart';
 
 import '../../data/offline/connectivity_aware_media_server_client.dart';
+import '../../data/services/media_server_client_factory.dart';
 import '../../util/server_url.dart';
 import '../models/user.dart';
 import '../repositories/user_repository.dart';
@@ -15,6 +17,7 @@ import '../store/authentication_preferences.dart';
 import '../store/authentication_store.dart';
 import 'oidc_browser_navigation.dart';
 import 'oidc_provider_service.dart';
+import 'jellyfin_web_session_binding.dart';
 
 /// Inspect staged credentials without importing them into the cached client,
 /// saved profiles, or current-user state before PIN verification succeeds.
@@ -80,6 +83,7 @@ class _HandoffExchange {
   Future<void>? cleanup;
   _AuthenticationSnapshot? previous;
   bool rollbackApplied = false;
+  final issuedTokens = <String>{};
 }
 
 class _AuthenticationSnapshot {
@@ -122,14 +126,19 @@ class _AuthenticationSnapshot {
     this.profiles,
     this.lastAccount,
     this.selectionRevision,
-  ) : client = GetIt.instance.isRegistered<MediaServerClient>()
-          ? onlineClientOf(GetIt.instance<MediaServerClient>())
+  ) : registeredClient = GetIt.instance.isRegistered<MediaServerClient>()
+          ? GetIt.instance<MediaServerClient>()
           : null,
       user = GetIt.instance.isRegistered<UserRepository>()
           ? GetIt.instance<UserRepository>().currentUser
           : null {
+    client = registeredClient == null
+        ? null
+        : onlineClientOf(registeredClient!);
     token = client?.accessToken;
     userId = client?.userId;
+    final online = client;
+    device = online is JellyfinMediaServerClient ? online.deviceInfo : null;
   }
 
   factory _AuthenticationSnapshot.fromJson(Map<String, dynamic> json) {
@@ -167,10 +176,12 @@ class _AuthenticationSnapshot {
       'lastAccount': {'serverId': last.serverId, 'userId': last.userId},
   };
 
-  final MediaServerClient? client;
+  final MediaServerClient? registeredClient;
+  late final MediaServerClient? client;
   final User? user;
   late final String? token;
   late final String? userId;
+  late final DeviceInfo? device;
   final List<PrivateUser> profiles;
   final ({String serverId, String userId})? lastAccount;
   final int selectionRevision;
@@ -337,6 +348,55 @@ class OidcPwaHandoffService {
     return exchange;
   }
 
+  Set<String> _issuedTokens(OidcPwaHandoff handoff, Map<String, dynamic> auth) {
+    final original = auth['AccessToken'];
+    final stored = _pendingJson();
+    final tokens = <String>{
+      if (original is String && original.isNotEmpty) original,
+      ...?_exchanges._entries[_key(handoff)]?.issuedTokens,
+      if (stored != null && _matches(stored, handoff))
+        ...((stored['issuedTokens'] as List?)?.whereType<String>() ??
+            <String>[]),
+    };
+    if (original is String &&
+        GetIt.instance.isRegistered<AuthenticationStore>()) {
+      final store = GetIt.instance<AuthenticationStore>();
+      for (final server in store.getServers()) {
+        if (normalizeServerBaseUrl(server.address) != handoff.serverBaseUrl) {
+          continue;
+        }
+        for (final user in store.getUsers(server.id)) {
+          if (user.oidcHandoffToken == original &&
+              user.accessToken.isNotEmpty) {
+            tokens.add(user.accessToken);
+          }
+        }
+      }
+    }
+    return tokens;
+  }
+
+  void _recordIssuedTokens(_HandoffExchange exchange) {
+    final auth = exchange.auth;
+    if (auth == null) return;
+    exchange.issuedTokens.addAll(_issuedTokens(exchange.handoff, auth));
+    final stored = _pendingJson();
+    if (stored == null || !_matches(stored, exchange.handoff)) return;
+    _writePending(
+      jsonEncode({...stored, 'issuedTokens': exchange.issuedTokens.toList()}),
+    );
+    final saved = _pendingJson();
+    final recorded = (saved?['issuedTokens'] as List?)
+        ?.whereType<String>()
+        .toSet();
+    if (saved == null ||
+        !_matches(saved, exchange.handoff) ||
+        recorded == null ||
+        !recorded.containsAll(exchange.issuedTokens)) {
+      throw StateError('Cannot preserve handoff token replacements');
+    }
+  }
+
   void _persistSnapshot(
     OidcPwaHandoff handoff,
     _AuthenticationSnapshot previous,
@@ -442,6 +502,7 @@ class OidcPwaHandoffService {
       // Journal the original profile and last-account selector before the
       // callback can overwrite either, including on a cold-start retry.
       _persistSnapshot(handoff, previous);
+      _recordIssuedTokens(exchange);
       processed = await process();
       // A disposed widget may report interruption after its switch committed.
       // The committed credentials, rather than widget lifetime, decide whether
@@ -453,6 +514,16 @@ class OidcPwaHandoffService {
       }
       return processed;
     } finally {
+      try {
+        // Binding can replace the token before a disposed screen defers its
+        // result. Journal that lineage before another callback can import again.
+        _recordIssuedTokens(exchange);
+      } catch (_) {
+        if (identical(exchange.completionOwner, owner)) {
+          exchange.completionOwner = null;
+        }
+        rethrow;
+      }
       if (identical(exchange.completionOwner, owner)) {
         if (processed && exchange.rejected) {
           // Retire before handing the lease to the shared cleanup path, which
@@ -479,11 +550,12 @@ class OidcPwaHandoffService {
     if (_exchanges._adopted.contains(key)) return true;
     final token = auth['AccessToken'];
     if (token is! String || token.isEmpty) return false;
+    final tokens = _issuedTokens(handoff, auth);
     final committed = GetIt.instance.isRegistered<SessionRepository>()
         ? GetIt.instance<SessionRepository>().committedAuthentication
         : null;
     var inUse =
-        committed?.accessToken == token &&
+        tokens.contains(committed?.accessToken) &&
         committed?.serverBaseUrl == handoff.serverBaseUrl;
     if (!inUse && GetIt.instance.isRegistered<AuthenticationStore>()) {
       final store = GetIt.instance<AuthenticationStore>();
@@ -493,12 +565,86 @@ class OidcPwaHandoffService {
             store
                 .getUsers(server.id)
                 .any(
-                  (user) => user.accessToken == token && user.sessionCommitted,
+                  (user) =>
+                      tokens.contains(user.accessToken) &&
+                      user.sessionCommitted,
                 ),
       );
     }
     if (inUse) _exchanges._adopted.add(key);
     return inUse;
+  }
+
+  Future<void> _restoreClients(
+    OidcPwaHandoff handoff,
+    Set<String> tokens,
+    _AuthenticationSnapshot previous,
+  ) async {
+    final registered = GetIt.instance.isRegistered<MediaServerClient>()
+        ? GetIt.instance<MediaServerClient>()
+        : null;
+    final active = registered == null ? null : onlineClientOf(registered);
+    bool belongsToAttempt(MediaServerClient client) =>
+        normalizeServerBaseUrl(client.baseUrl) == handoff.serverBaseUrl &&
+        tokens.contains(client.accessToken);
+    final replaceActive = active != null && belongsToAttempt(active);
+    final clients = <MediaServerClient>{?previous.client, ?active};
+    final factory = GetIt.instance.isRegistered<MediaServerClientFactory>()
+        ? GetIt.instance<MediaServerClientFactory>()
+        : null;
+    if (factory != null && GetIt.instance.isRegistered<AuthenticationStore>()) {
+      for (final server in GetIt.instance<AuthenticationStore>().getServers()) {
+        if (normalizeServerBaseUrl(server.address) != handoff.serverBaseUrl) {
+          continue;
+        }
+        final cached = factory.getClientIfExists(server.id);
+        if (cached != null) clients.add(onlineClientOf(cached));
+      }
+    }
+    for (final client in clients) {
+      if (!belongsToAttempt(client)) continue;
+      final samePreviousServer =
+          previous.client != null &&
+          normalizeServerBaseUrl(previous.client!.baseUrl) ==
+              handoff.serverBaseUrl &&
+          !tokens.contains(previous.token);
+      final profile = previous.profiles
+          .where(
+            (user) =>
+                user.id == client.userId && !tokens.contains(user.accessToken),
+          )
+          .firstOrNull;
+      client.accessToken = samePreviousServer
+          ? previous.token
+          : profile?.accessToken;
+      client.userId = samePreviousServer ? previous.userId : profile?.id;
+      if (client is JellyfinMediaServerClient) {
+        if (samePreviousServer && previous.device != null) {
+          client.deviceInfo = previous.device!;
+        } else if (profile != null) {
+          client.deviceInfo = restoreJellyfinWebSessionDevice(
+            factory?.deviceInfo ?? client.deviceInfo,
+            profile,
+          );
+        }
+      }
+    }
+    // A failed cross-server switch may already have registered its target.
+    // Restore the previous active connection after clearing the rejected one.
+    final before = previous.registeredClient;
+    if (replaceActive &&
+        before != null &&
+        previous.client != null &&
+        normalizeServerBaseUrl(previous.client!.baseUrl) !=
+            handoff.serverBaseUrl &&
+        previous.client!.accessToken == previous.token &&
+        GetIt.instance.isRegistered<MediaServerClient>() &&
+        identical(GetIt.instance<MediaServerClient>(), registered)) {
+      await GetIt.instance.unregister<MediaServerClient>();
+      if (!GetIt.instance.isRegistered<MediaServerClient>()) {
+        GetIt.instance.registerSingleton<MediaServerClient>(before);
+      }
+    }
   }
 
   Future<void> _restoreRejectedAuthentication(
@@ -509,17 +655,8 @@ class OidcPwaHandoffService {
     if (auth == null || _authenticationInUse(handoff, auth)) return;
     final token = auth['AccessToken'];
     if (token is! String || token.isEmpty) return;
-    final client = previous.client;
-    if (client != null &&
-        GetIt.instance.isRegistered<MediaServerClient>() &&
-        // Session switching can replace the connectivity wrapper while keeping
-        // the same cached online client and its staged credentials.
-        identical(client, onlineClientOf(GetIt.instance<MediaServerClient>())) &&
-        normalizeServerBaseUrl(client.baseUrl) == handoff.serverBaseUrl &&
-        client.accessToken == token) {
-      client.accessToken = previous.token;
-      client.userId = previous.userId;
-    }
+    final tokens = _issuedTokens(handoff, auth);
+    await _restoreClients(handoff, tokens, previous);
     if (!GetIt.instance.isRegistered<AuthenticationStore>()) {
       return;
     }
@@ -528,7 +665,7 @@ class OidcPwaHandoffService {
       final users = GetIt.instance<UserRepository>();
       final current = users.currentUser;
       if (current is PrivateUser &&
-          current.accessToken == token &&
+          tokens.contains(current.accessToken) &&
           normalizeServerBaseUrl(
                 store.getServer(current.serverId)?.address ?? '',
               ) ==
@@ -550,7 +687,9 @@ class OidcPwaHandoffService {
       final targetServers = store.getServers().where(
         (server) =>
             normalizeServerBaseUrl(server.address) == handoff.serverBaseUrl &&
-            store.getUser(server.id, targetId ?? '')?.accessToken == token,
+            tokens.contains(
+              store.getUser(server.id, targetId ?? '')?.accessToken,
+            ),
       );
       // Each field may still be its original value or the handoff's value.
       // Check ownership on the actual target profile, not the mixed pair left
@@ -570,13 +709,16 @@ class OidcPwaHandoffService {
     // A restart after a partial selector write can still prove its ownership.
     final restorations = <Future<void>>[];
     for (final before in previous.profiles) {
-      if (before.accessToken != token &&
-          store.getUser(before.serverId, before.id)?.accessToken == token &&
+      final importedToken = store
+          .getUser(before.serverId, before.id)
+          ?.accessToken;
+      if (!tokens.contains(before.accessToken) &&
+          tokens.contains(importedToken) &&
           normalizeServerBaseUrl(
                 store.getServer(before.serverId)?.address ?? '',
               ) ==
               handoff.serverBaseUrl) {
-        restorations.add(store.putUserIfTokenMatches(before, token));
+        restorations.add(store.putUserIfTokenMatches(before, importedToken!));
       }
     }
     await Future.wait(restorations);
@@ -679,8 +821,9 @@ class OidcPwaHandoffService {
     exchange.completionOwner = owner;
     var localCleanupFinished = false;
     var adopted = false;
-    final token = auth?['AccessToken'];
+    final tokens = auth == null ? <String>{} : _issuedTokens(handoff, auth);
     try {
+      _recordIssuedTokens(exchange);
       if (auth != null &&
           exchange.previous != null &&
           !exchange.rollbackApplied) {
@@ -688,9 +831,12 @@ class OidcPwaHandoffService {
         exchange.rollbackApplied = true;
       }
       adopted = auth != null && _authenticationInUse(handoff, auth);
-      if (!adopted && token is String && token.isNotEmpty) {
-        await _forgetSavedAuthentication(handoff, token);
-        adopted = _authenticationInUse(handoff, auth!);
+      if (!adopted) {
+        for (final token in tokens) {
+          await _forgetSavedAuthentication(handoff, token);
+          adopted = _authenticationInUse(handoff, auth!);
+          if (adopted) break;
+        }
       }
       localCleanupFinished = true;
     } finally {
@@ -704,7 +850,7 @@ class OidcPwaHandoffService {
     // Clearing the old request must not log out that selected session, either
     // directly or through the server's handoff cancellation endpoint.
     if (adopted) return;
-    if (token is String && token.isNotEmpty) {
+    for (final token in tokens) {
       try {
         await _dio.post<Object?>(
           '${handoff.serverBaseUrl}/Sessions/Logout',

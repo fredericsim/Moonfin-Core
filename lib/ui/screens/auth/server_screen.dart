@@ -406,6 +406,7 @@ class _ServerScreenState extends State<ServerScreen> {
           client: client,
           serverId: server.id,
           request: () async => result,
+          oidcHandoffToken: credentials.accessToken,
         );
         if (!mounted) return false;
         if (auth is! Authenticated) {
