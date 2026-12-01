@@ -42,9 +42,10 @@ function handler(req, res) {
       if (fixture.loginFailed) { json(res, {}, 401); return; }
       json(res, { AccessToken: token, User: user }); return;
     }
+    if (url.pathname === '/Moonfin/Web/vendor/core-js/core-js-bundle.min.js' && fixture.failPolyfills) { json(res, {}, 404); return; }
     if (url.pathname === '/Moonfin/Web/vendor/hls/hls.min.js' && fixture.fakeHls) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' });
-      res.end('window.Hls = function () { window.__fixtureHls = this; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.ErrorTypes = { NETWORK_ERROR: "networkError" }; Hls.ErrorDetails = { MANIFEST_LOAD_ERROR: "manifestLoadError" }; Hls.prototype.on = function (event, handler) { this.onError = handler; }; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'); return;
+      setTimeout(() => res.end('window.Hls = function (config) { window.__fixtureHls = this; this.config = config; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.ErrorTypes = { NETWORK_ERROR: "networkError" }; Hls.ErrorDetails = { MANIFEST_LOAD_ERROR: "manifestLoadError" }; Hls.prototype.on = function (event, handler) { this.onError = handler; }; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'), fixture.hlsDelay || 0); return;
     }
     if (url.pathname.indexOf('/Moonfin/Web/') === 0) {
       const relative = url.pathname.substring('/Moonfin/Web/'.length) || 'index.html';
@@ -60,8 +61,17 @@ function handler(req, res) {
     if (!req.headers.authorization?.includes(token) && url.searchParams.get('ApiKey') !== token) { json(res, {}, 401); return; }
     if (fixture.expired && req.method === 'GET') { json(res, {}, 401); return; }
     if (url.pathname === '/Videos/movie-1/master.m3u8') {
+      if (fixture.masterStatus) { json(res, {}, fixture.masterStatus); return; }
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
-      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\nmain.m3u8?' + url.searchParams + '\n'); return;
+      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000' + (fixture.hlsVideo ? ',CODECS="avc1.42001e"' : '') + '\nmain.m3u8?' + url.searchParams + '\n'); return;
+    }
+    if (url.pathname === '/Videos/movie-1/main.m3u8' && fixture.hlsVideo) {
+      res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+      res.end('#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI="init.mp4?' + url.searchParams + '"\n#EXTINF:1.6,\nclip.m4s?' + url.searchParams + '\n#EXT-X-ENDLIST\n'); return;
+    }
+    if (/\/Videos\/movie-1\/(init\.mp4|clip\.m4s)$/.test(url.pathname) && fixture.hlsVideo) {
+      res.writeHead(200, { 'Content-Type': 'video/mp4' });
+      res.end(url.pathname.endsWith('/init.mp4') ? fixture.hlsVideo.init : fixture.hlsVideo.segment); return;
     }
     if (/\/Videos\/[^/]+\/stream$/.test(url.pathname) && fixture.video) {
       const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
@@ -151,6 +161,7 @@ beforeEach(async () => {
     HTMLMediaElement.prototype.pause = function () { this.__paused = true; this.dispatchEvent(new Event('pause')); };
   });
   page = await context.newPage();
+  page.on('pageerror', error => { (fixture.pageErrors || (fixture.pageErrors = [])).push(error.stack); });
 });
 afterEach(async () => { await context?.close(); });
 async function openLogin() { await page.goto(base + '/Moonfin/Web/tv/index.html'); await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor(); }
@@ -172,7 +183,17 @@ async function waitStarts(count) {
     if (reports.length >= count) return reports.at(-1);
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  throw new Error('Expected playback start count: ' + count);
+  throw new Error('Expected playback start count: ' + count + '; ' + JSON.stringify({pageErrors:fixture.pageErrors, requests:fixture.requests.slice(-12).map(req=>req.path)}));
+}
+async function rejectNativeHls() {
+  await page.evaluate(() => {
+    const video = document.getElementById('video'), load = video.load;
+    Object.defineProperty(video, 'error', { configurable: true, get() { return this.__fixtureError || null; } });
+    video.load = function () { this.__fixtureError = null; return load.call(this); };
+    video.__fixtureError = { code: 4 };
+    video.dispatchEvent(new Event('error'));
+  });
+  await page.locator('.playback-details').waitFor();
 }
 async function makeDecoderVideo() {
   if (decoderVideo) return decoderVideo;
@@ -419,7 +440,7 @@ test('TV detection supports explicit overrides and avoids ordinary Samsung phone
   assert.equal(router.isTvBrowser('Android SamsungBrowser/24 Chrome/120'), false);
 });
 test('all TV entry scripts parse as ES5, including scripts running before Flutter', () => {
-  for (const file of ['web/tv/core.js', 'web/tv/app.js', 'web/tv-router.js']) { acorn.parse(fs.readFileSync(path.join(root, file), 'utf8'), { ecmaVersion: 5 }); }
+  for (const file of ['web/tv/core.js', 'web/tv/app.js', 'web/tv-router.js', 'web/vendor/hls/hls.min.js', 'web/vendor/core-js/core-js-bundle.min.js']) { acorn.parse(fs.readFileSync(path.join(root, file), 'utf8'), { ecmaVersion: 5 }); }
   const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
   for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) { acorn.parse(match[1], { ecmaVersion: 5 }); }
 });
@@ -653,6 +674,154 @@ test('Chromium loads HLS lazily instead of trusting a native-HLS claim', async (
   assert.equal(await page.evaluate(() => !!window.__fixtureHls), true);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   assert.equal(await page.evaluate(() => window.__fixtureHlsDestroyed), true);
+});
+test('a native HLS failure offers an alternate player while preserving tracks, quality and resume', async () => {
+  fixture.fakeHls = true; await login(); await detail();
+  await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+  await page.getByLabel('Audio', { exact: true }).selectOption('3');
+  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
+  await waitStarts(1);
+  assert.equal(fixture.requests.some(req => /hls\.min\.js|core-js-bundle/.test(req.path)), false);
+  await page.evaluate(() => { document.getElementById('video').currentTime = 42; });
+  await rejectNativeHls();
+  assert.match(await page.locator('.playback-details').innerText(), /Alternate player: available/);
+  await page.getByRole('alert').screenshot({ path: path.join(root, '.context/tv-alternate-player.png') });
+  await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
+  const started = await waitStarts(2);
+  assert.equal(started.body.PositionTicks, 420000000);
+  const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
+  assert.deepEqual(negotiations.at(-1).body, negotiations[0].body);
+  assert.equal(started.body.AudioStreamIndex, 3); assert.equal(started.body.SubtitleStreamIndex, 2);
+  const state = await page.evaluate(() => ({ url: window.__fixtureHls.url, config: window.__fixtureHls.config, subtitle: document.querySelector('#video track').src }));
+  assert.equal(new URL(state.url).searchParams.get('ApiKey'), token);
+  assert.equal(new URL(state.subtitle).searchParams.get('ApiKey'), token);
+  assert.equal(state.config.enableWorker, false);
+  assert.equal(await page.locator('.playback-details').count(), 0);
+  assert.equal(fixture.requests.some(req => req.path.includes('core-js-bundle')), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.__fixtureHlsDestroyed), true);
+});
+test('the alternate player restores legacy built-ins before loading hls.js', async () => {
+  fixture.fakeHls = true; await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1); await rejectNativeHls();
+  await page.evaluate(() => {
+    const alternate = Array.from(document.querySelectorAll('button')).find(node => node.textContent === 'Try alternate streaming player');
+    // Keep native Symbol consistent with the engine's built-in iterators.
+    window.Promise = window.Map = window.Set = undefined;
+    Object.assign = Object.entries = Array.from = Number.isFinite = Number.isNaN = undefined;
+    delete Array.prototype.find; delete Array.prototype.findIndex; delete Array.prototype.includes;
+    delete String.prototype.includes; delete String.prototype.startsWith; delete String.prototype.endsWith;
+    alternate.click();
+  });
+  await waitStarts(2);
+  assert.deepEqual(await page.evaluate(() => ({ map: new Map([[1, 2]]).get(1), set: new Set([1, 1]).size, symbol: typeof Symbol, promise: typeof Promise, entries: Object.entries({a: 1}), find: [1, 2].find(x => x === 2), finite: Number.isFinite(1), includes: 'abc'.includes('b') })), {map: 2, set: 1, symbol: 'function', promise: 'function', entries: [['a', 1]], find: 2, finite: true, includes: true});
+  const scripts = fixture.requests.filter(req => /core-js-bundle\.min\.js|hls\.min\.js/.test(req.path)).map(req => req.path);
+  assert.deepEqual(scripts, ['/Moonfin/Web/vendor/core-js/core-js-bundle.min.js', '/Moonfin/Web/vendor/hls/hls.min.js']);
+  await page.keyboard.press('Escape');
+});
+for (const unavailable of ['missing MSE', 'unsupported AAC', 'throwing capability probe']) {
+  test(`native HLS failure explains why the alternate player is unavailable: ${unavailable}`, async () => {
+    await context.addInitScript(unavailable => {
+      if (unavailable === 'missing MSE') { window.MediaSource = window.WebKitMediaSource = undefined; }
+      else {
+        MediaSource.isTypeSupported = type => {
+          if (unavailable === 'throwing capability probe') throw new Error('Unsupported probe');
+          return !type.startsWith('audio/');
+        };
+      }
+    }, unavailable);
+    await login(); await detail();
+    await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+    await waitStarts(1); await rejectNativeHls();
+    assert.equal(await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).count(), 0);
+    assert.match(await page.getByRole('alert').innerText(), /Alternate player: unavailable/);
+    assert.match(await page.getByRole('alert').innerText(), /alternate streaming player is unavailable/);
+    assert.equal(fixture.requests.some(req => /hls\.min\.js|core-js-bundle/.test(req.path)), false);
+  });
+}
+test('separate audio and video support enables the alternate player even if a combined query is rejected', async () => {
+  await context.addInitScript(() => {
+    const supported = MediaSource.isTypeSupported.bind(MediaSource);
+    MediaSource.isTypeSupported = type => !type.includes(',') && supported(type);
+  });
+  fixture.fakeHls = true; await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1); await rejectNativeHls();
+  await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
+  await waitStarts(2);
+});
+test('stopping while the alternate player script loads ignores a late response', async () => {
+  fixture.fakeHls = true; fixture.hlsDelay = 300; await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1); await rejectNativeHls();
+  await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
+  await waitRequest('/Moonfin/Web/vendor/hls/hls.min.js');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.waitForTimeout(450);
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(await page.evaluate(() => !!window.__fixtureHls), false);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+  assert.equal(await page.getByRole('button', { name: 'Play', exact: true }).isVisible(), true);
+});
+test('a failed compatibility bundle shows an error and releases the pending transcode', async () => {
+  fixture.failPolyfills = true; await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await waitStarts(1); await rejectNativeHls();
+  await page.evaluate(() => { window.Promise = undefined; });
+  await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
+  await page.locator('.playback-details').waitFor();
+  assert.match(await page.getByRole('alert').innerText(), /streaming player could not load/);
+  assert.match(await page.locator('.playback-details').innerText(), /HLS via hls.js/);
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(fixture.requests.filter(req => req.path === '/Videos/ActiveEncodings' && req.method === 'DELETE').length, 2);
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/hls.min.js')), false);
+});
+test('hls.js initializes with restored legacy built-ins and decodes real H.264 through MSE', async () => {
+  await context.close();
+  context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, userAgent: 'Mozilla/5.0 SMART-TV Tizen 2.4' });
+  context.setDefaultTimeout(8000);
+  await context.addInitScript(() => {
+    const canPlayType = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function (mime) { return /mpegurl/i.test(mime) ? 'probably' : canPlayType.call(this, mime); };
+  });
+  page = await context.newPage(); await openLogin();
+  const video = await makeDecoderVideo();
+  let offset = 0;
+  while (offset < video.length && video.toString('ascii', offset + 4, offset + 8) !== 'moof') {
+    const length = video.readUInt32BE(offset);
+    assert.ok(length >= 8 && offset + length <= video.length, 'Invalid MP4 box in recorded fixture'); offset += length;
+  }
+  assert.ok(offset > 0 && offset < video.length, 'Recorded MP4 needs init and fragmented media boxes');
+  fixture.hlsVideo = {init: video.subarray(0, offset), segment: video.subarray(offset)};
+  fixture.masterStatus = 404;
+  await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+  await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).waitFor();
+  fixture.masterStatus = 0;
+  await page.evaluate(() => {
+    const alternate = Array.from(document.querySelectorAll('button')).find(node => node.textContent === 'Try alternate streaming player');
+    window.Promise = undefined; Object.entries = undefined; document.getElementById('video').loop = true; alternate.click();
+  });
+  await waitStarts(1);
+  await page.waitForFunction(() => { const video = document.getElementById('video'); return video.currentTime > 0.1 && video.videoWidth === 320; }, null, { timeout: 8000 });
+  assert.equal(await page.evaluate(() => Hls.version), '1.5.17');
+  assert.match(await page.locator('#video').evaluate(video => video.src), /^blob:/);
+  for (const file of ['master.m3u8', 'main.m3u8', 'init.mp4', 'clip.m4s']) {
+    const req = await waitRequest('/Videos/movie-1/' + file);
+    assert.equal(req.query.ApiKey, token);
+    assert.equal(req.auth, undefined);
+  }
+  assert.equal(fixture.requests.some(req => req.path.includes('core-js-bundle')), true);
+  await page.keyboard.press('Escape');
+  assert.ok((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks > 0);
 });
 test('real HTML video decodes an H.264 MP4 and reports its actual played position', async () => {
   await context.close();
