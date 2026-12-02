@@ -1293,7 +1293,7 @@ class UserPreferences extends ChangeNotifier {
     if (mediaBarModeValues.contains(normalized)) {
       return normalized;
     }
-    return mediaBarModeMoonfin;
+    return mediaBarMode.defaultValue;
   }
 
   /// The effect a synced or stored value stands for, or null when this client doesn't know
@@ -3388,9 +3388,7 @@ class UserPreferences extends ChangeNotifier {
 
   static final mediaBarMode = Preference(
     key: 'mediaBarMode',
-    defaultValue: PlatformDetection.isMobileDevice
-        ? mediaBarModeGallery
-        : mediaBarModeMoonfin,
+    defaultValue: mediaBarModeMakd,
   );
 
   static final mediaBarContentType = Preference(
@@ -3482,7 +3480,7 @@ class UserPreferences extends ChangeNotifier {
   /// bar on TV and desktop.
   static final mediaBarRowPeek = Preference(
     key: 'mediaBarRowPeek',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   static final mediaBarTrailerPreview = Preference(

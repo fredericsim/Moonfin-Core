@@ -28,8 +28,6 @@ void main() {
   testWidgets('desktop web keeps its saved controls in a compact window', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1400, 500);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -45,7 +43,7 @@ void main() {
     expect(osdButtonLayout.hidden(prefs), {'favorite', 'speed', 'info'});
     expect(
       prefs.get(UserPreferences.mediaBarMode),
-      UserPreferences.mediaBarModeMoonfin,
+      UserPreferences.mediaBarModeMakd,
     );
 
     await prefs.set(
@@ -69,13 +67,11 @@ void main() {
       isEmpty,
       reason: 'an intentional show-all selection is preserved',
     );
-  }, skip: !kIsWeb);
+  }, skip: !kIsWeb, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('desktop sync profile survives resize and recreation', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1400, 900);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -102,11 +98,9 @@ void main() {
       'mobile',
       reason: 'an explicit profile choice still wins',
     );
-  }, skip: !kIsWeb);
+  }, skip: !kIsWeb, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('phone web keeps mobile settings in a wide viewport', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 900);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -120,7 +114,7 @@ void main() {
       UserPreferences.hiddenOsdButtonsMobile,
     );
     expect(osdButtonLayout.hidden(prefs), {'cast'});
-  }, skip: !kIsWeb);
+  }, skip: !kIsWeb, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('phone-sized web uses mobile PWA controls', (tester) async {
     tester.view.devicePixelRatio = 1;
