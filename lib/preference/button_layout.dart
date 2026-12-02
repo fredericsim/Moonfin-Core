@@ -78,7 +78,7 @@ class ButtonLayout {
     Preference<String> desktop,
   ) {
     if (PlatformDetection.useLeanbackUi) return tv;
-    if (PlatformDetection.useMobileUi) return mobile;
+    if (PlatformDetection.isMobileDevice) return mobile;
     return desktop;
   }
 

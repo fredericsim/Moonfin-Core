@@ -519,7 +519,7 @@ class PluginSyncService extends ChangeNotifier {
 
   String get _profileName {
     if (PlatformDetection.isTV) return 'tv';
-    if (PlatformDetection.useMobileUi) return 'mobile';
+    if (PlatformDetection.isMobileDevice) return 'mobile';
     return 'desktop';
   }
 

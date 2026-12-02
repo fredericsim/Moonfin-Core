@@ -422,6 +422,12 @@ class PlatformDetection {
   static bool get useDesktopUi => !_hasMobileFormFactor && !isTV;
   static bool get useMobileUi => _hasMobileFormFactor && !isTV;
 
+  /// The phone/tablet category for persisted preferences and settings sync.
+  /// A desktop browser can use the compact UI in a short or narrow window,
+  /// but resizing must not switch which device's saved settings it reads or
+  /// writes. Explicit TV mode still uses the TV preferences.
+  static bool get isMobileDevice => _isMobilePlatformSignal && !isTV;
+
   /// Offline media is available on phones, tablets, desktops, and Android TV.
   /// Other TV platforms do not currently provide the download backend.
   static bool get supportsOfflineDownloads => !isTV || isAndroid || isForcedTv;

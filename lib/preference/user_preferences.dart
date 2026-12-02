@@ -3388,7 +3388,7 @@ class UserPreferences extends ChangeNotifier {
 
   static final mediaBarMode = Preference(
     key: 'mediaBarMode',
-    defaultValue: PlatformDetection.useMobileUi
+    defaultValue: PlatformDetection.isMobileDevice
         ? mediaBarModeGallery
         : mediaBarModeMoonfin,
   );
