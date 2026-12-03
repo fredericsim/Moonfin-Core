@@ -1219,6 +1219,7 @@ void main() {
           ),
         )
         ..tryValue('mediaBarMode', UserPreferences.mediaBarModeMoonfin)
+        ..tryValue('mediaBarRowPeek', false)
         ..tryValue('mediaBarEnableAdditionalRatings', true)
         ..tryValue('mediaBarEnabledRatings', 'letterboxd,imdb')
         ..tryValue('mediaBarShowRatingLabels', true);

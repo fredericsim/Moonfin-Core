@@ -50,6 +50,11 @@ void main() {
     final store = PreferenceStore();
     await store.init();
     prefs = UserPreferences(store);
+    // These cases exercise Moonfin's shader fade; MAKD has its own fade.
+    await prefs.set(
+      UserPreferences.mediaBarMode,
+      UserPreferences.mediaBarModeMoonfin,
+    );
     await prefs.set(UserPreferences.mediaBarAutoAdvance, false);
     PlatformDetection.setInterfaceLayout(InterfaceLayout.desktop);
     final manager = PlaybackManager();
