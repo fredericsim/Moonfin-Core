@@ -157,8 +157,7 @@ void main() {
     expect(find.text('Step 5 of 5'), findsOneWidget);
   }
 
-  // TV runs first: the media bar's default is read once per test run, and on
-  // a TV it's Moonfin, the first row.
+  // The default media bar is MAKD, the second option, on every device.
   group('on a TV', () {
     setUp(() => PlatformDetection.setInterfaceLayout(InterfaceLayout.tv));
 
@@ -199,8 +198,10 @@ void main() {
       await press(tester, LogicalKeyboardKey.enter);
       expect(find.text('Step 2 of 5'), findsOneWidget);
       expect(find.text('Media Bar Style'), findsNWidgets(2));
-      expect(_focusLabel(), 'setupOption mediaBar 0');
+      expect(_focusLabel(), 'setupOption mediaBar 1');
 
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(_focusLabel(), 'setupOption mediaBar 0');
       await press(tester, LogicalKeyboardKey.arrowUp);
       expect(_focusLabel(), 'setupWizardSkip');
     });
@@ -228,7 +229,7 @@ void main() {
       await tester.tap(find.text('Next'));
       await settle(tester);
       expect(find.text('Step 2 of 5'), findsOneWidget);
-      expect(_focusLabel(), 'setupOption mediaBar 0');
+      expect(_focusLabel(), 'setupOption mediaBar 1');
       expect(_litRows(tester), 1);
     });
 
@@ -242,12 +243,15 @@ void main() {
       expect(find.text('Step 2 of 5'), findsOneWidget);
 
       await press(tester, LogicalKeyboardKey.arrowDown);
-      expect(_focusLabel(), 'setupOption mediaBar 1');
+      expect(_focusLabel(), 'setupOption mediaBar 2');
       await press(tester, LogicalKeyboardKey.enter);
       expect(find.text('Step 2 of 5'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.ancestor(of: find.text('MakD'), matching: find.byType(Row)),
+          of: find.ancestor(
+            of: find.text('Bookshelf'),
+            matching: find.byType(Row),
+          ),
           matching: find.text('Current'),
         ),
         findsWidgets,
@@ -266,7 +270,7 @@ void main() {
       expect(find.text('home'), findsOneWidget);
       expect(
         prefs.get(UserPreferences.mediaBarMode),
-        UserPreferences.mediaBarModeMakd,
+        UserPreferences.mediaBarModeBookshelf,
       );
       // A question nobody answered stays unanswered for the next device.
       expect(prefs.containsPreference(UserPreferences.homeRowsStyle), isFalse);

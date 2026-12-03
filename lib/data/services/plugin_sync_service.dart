@@ -519,7 +519,7 @@ class PluginSyncService extends ChangeNotifier {
 
   String get _profileName {
     if (PlatformDetection.isTV) return 'tv';
-    if (PlatformDetection.useMobileUi) return 'mobile';
+    if (PlatformDetection.isMobileDevice) return 'mobile';
     return 'desktop';
   }
 
@@ -2443,6 +2443,9 @@ class PluginSyncService extends ChangeNotifier {
 
     final legacyEnabled = _readBool(data, 'mediaBarEnabled');
     if (legacyEnabled != null) {
+      // Older profiles know only whether the bar is enabled, not its style.
+      // Keep an existing style, or use the current default when enabling it.
+      final currentMode = _prefs.get(UserPreferences.mediaBarMode);
       _store.set(
         _prefs.getEffectivePreference(UserPreferences.mediaBarEnabled),
         legacyEnabled,
@@ -2450,7 +2453,9 @@ class PluginSyncService extends ChangeNotifier {
       _store.set(
         _prefs.getEffectivePreference(UserPreferences.mediaBarMode),
         legacyEnabled
-            ? UserPreferences.mediaBarModeMoonfin
+            ? UserPreferences.isMediaBarModeEnabled(currentMode)
+                  ? currentMode
+                  : UserPreferences.mediaBarMode.defaultValue
             : UserPreferences.mediaBarModeOff,
       );
     }

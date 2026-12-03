@@ -116,6 +116,7 @@ void main() {
   });
 
   tearDown(() async {
+    service.dispose();
     await GetIt.instance.reset();
   });
 
@@ -153,6 +154,57 @@ void main() {
 
     expect(prefs.get(UserPreferences.use24HourClock), isTrue);
     expect(notified, isTrue);
+  });
+
+  test('an empty server profile keeps presentation defaults', () async {
+    await service.handleServerEvent(client, {'type': 'settingsUpdated'});
+    expect(
+      prefs.get(UserPreferences.mediaBarMode),
+      UserPreferences.mediaBarModeMakd,
+    );
+    expect(prefs.get(UserPreferences.mediaBarRowPeek), isTrue);
+    expect(prefs.get(UserPreferences.hiddenOsdButtonsDesktop), contains('speed'));
+  });
+
+  test('legacy enabled flag preserves a chosen style', () async {
+    await prefs.set(
+      UserPreferences.mediaBarMode,
+      UserPreferences.mediaBarModeGallery,
+    );
+    adapter.resolvedProfile = {'mediaBarEnabled': true};
+    await service.handleServerEvent(client, {'type': 'settingsUpdated'});
+    expect(
+      prefs.get(UserPreferences.mediaBarMode),
+      UserPreferences.mediaBarModeGallery,
+    );
+  });
+
+  test('legacy enabled flag uses MAKD when enabling a disabled bar', () async {
+    await prefs.set(
+      UserPreferences.mediaBarMode,
+      UserPreferences.mediaBarModeOff,
+    );
+    adapter.resolvedProfile = {'mediaBarEnabled': true};
+    await service.handleServerEvent(client, {'type': 'settingsUpdated'});
+    expect(
+      prefs.get(UserPreferences.mediaBarMode),
+      UserPreferences.mediaBarModeMakd,
+    );
+  });
+
+  test('explicit server choices override presentation defaults', () async {
+    adapter.resolvedProfile = {
+      'mediaBarMode': 'gallery',
+      'mediaBarRowPeek': false,
+      'hiddenOsdButtonsDesktop': <String>[],
+    };
+    await service.handleServerEvent(client, {'type': 'settingsUpdated'});
+    expect(
+      prefs.get(UserPreferences.mediaBarMode),
+      UserPreferences.mediaBarModeGallery,
+    );
+    expect(prefs.get(UserPreferences.mediaBarRowPeek), isFalse);
+    expect(prefs.get(UserPreferences.hiddenOsdButtonsDesktop), isEmpty);
   });
 
   test('a real local change still pushes after the debounce', () async {
