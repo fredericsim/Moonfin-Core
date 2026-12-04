@@ -72,6 +72,10 @@ jobs:
         if: matrix.suite == 'web'
         run: npm ci --prefix test/tv-browser --ignore-scripts
 
+      - name: Check unsigned Samsung TV package
+        if: matrix.suite == 'web'
+        run: python3 test/tizen-tv/build_test.py
+
       # Read from build.yml rather than kept here too, so a Flutter upgrade
       # there can't leave the tests on the old one.
       - name: Read the Flutter version build.yml uses

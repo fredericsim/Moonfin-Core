@@ -29,6 +29,34 @@ void main() {
     Vibrance.apply(OledTuning.off);
   });
 
+  test('fresh installs use Red with a localized Home tint', () async {
+    final prefs = await _prefs();
+    final controller = AppThemeController.fromPreferences(prefs);
+
+    expect(controller.activeThemeId, VisualThemeId.red);
+    expect(controller.activeSpec.id, ThemeRegistry.redId);
+    expect(prefs.get(UserPreferences.focusColor), AppTheme.red);
+    expect(prefs.resolveHomeBackdropStyle(), UserPreferences.homeBackdropCorner);
+    expect(prefs.get(UserPreferences.detailsBackdropEnabled), isFalse);
+    expect(ThemeRegistry.resolveById('unknown-theme').id, ThemeRegistry.redId);
+    controller.dispose();
+  });
+
+  test('saved theme, focus and backdrop choices survive the default change', () async {
+    final prefs = await _prefs();
+    await prefs.set(UserPreferences.visualTheme, VisualThemeId.moonfin);
+    await prefs.set(UserPreferences.focusColor, AppTheme.moonfinCyan);
+    await prefs.set(UserPreferences.homeBackdropEnabled, true);
+    await prefs.set(UserPreferences.detailsBackdropEnabled, true);
+    final controller = AppThemeController.fromPreferences(prefs);
+
+    expect(controller.activeSpec.id, ThemeRegistry.moonfinId);
+    expect(prefs.get(UserPreferences.focusColor), AppTheme.moonfinCyan);
+    expect(prefs.resolveHomeBackdropStyle(), UserPreferences.homeBackdropFullScreen);
+    expect(prefs.get(UserPreferences.detailsBackdropEnabled), isTrue);
+    controller.dispose();
+  });
+
   test('defaults to off, leaving the chosen theme untouched', () async {
     final prefs = await _prefs();
     final controller = AppThemeController.fromPreferences(prefs);
@@ -38,16 +66,18 @@ void main() {
     expect(Vibrance.filter.value, isNull);
   });
 
-  test('a cold start with the preference already set is crushed on frame one',
-      () async {
-    final prefs = await _prefs();
-    await prefs.set(UserPreferences.oledMode, OledMode.vivid);
+  test(
+    'a cold start with the preference already set is crushed on frame one',
+    () async {
+      final prefs = await _prefs();
+      await prefs.set(UserPreferences.oledMode, OledMode.vivid);
 
-    final controller = AppThemeController.fromPreferences(prefs);
+      final controller = AppThemeController.fromPreferences(prefs);
 
-    expect(controller.activeSpec.colors.background, _black);
-    expect(Vibrance.filter.value, isNotNull);
-  });
+      expect(controller.activeSpec.colors.background, _black);
+      expect(Vibrance.filter.value, isNotNull);
+    },
+  );
 
   test('toggling the preference notifies and re-derives the spec', () async {
     final prefs = await _prefs();
@@ -120,4 +150,35 @@ void main() {
     expect(controller.activeThemeId, VisualThemeId.neonPulse);
     expect(controller.activeSpec.colors.background, _black);
   });
+
+  test(
+    'Red selection persists as a built-in theme with matching focus color',
+    () async {
+      final prefs = await _prefs();
+      final controller = AppThemeController.fromPreferences(prefs);
+
+      await controller.applyThemeById(prefs, ThemeRegistry.redId);
+
+      expect(prefs.get(UserPreferences.visualTheme), VisualThemeId.red);
+      expect(prefs.get(UserPreferences.customThemeId), isEmpty);
+      expect(prefs.get(UserPreferences.focusColor), AppTheme.red);
+      final restored = AppThemeController.fromPreferences(prefs);
+      expect(restored.activeSpec.id, ThemeRegistry.redId);
+      expect(restored.activeSpec.colors.accent, Color(AppTheme.red.colorValue));
+
+      await prefs.set(UserPreferences.oledMode, OledMode.vivid);
+      restored.refreshFromPreferences(prefs);
+      expect(restored.activeSpec.id, ThemeRegistry.redId);
+      expect(restored.activeSpec.colors.background, _black);
+
+      await prefs.set(UserPreferences.oledMode, OledMode.off);
+      restored.refreshFromPreferences(prefs);
+      expect(
+        restored.activeSpec.colors.background,
+        ThemeRegistry.resolveById(ThemeRegistry.redId).colors.background,
+      );
+      controller.dispose();
+      restored.dispose();
+    },
+  );
 }

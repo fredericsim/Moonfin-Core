@@ -104,6 +104,7 @@ class _AppearanceThemeScreenState extends State<AppearanceThemeScreen> {
   static String _titleForTheme(AppLocalizations l10n, ThemeSpec spec) {
     return switch (spec.id) {
       ThemeRegistry.moonfinId => l10n.themeMoonfin,
+      ThemeRegistry.redId => l10n.themeRed,
       ThemeRegistry.neonPulseId => l10n.themeNeonPulse,
       ThemeRegistry.glassId => l10n.themeGlass,
       ThemeRegistry.eightbitHeroId => l10n.theme8BitHero,
@@ -114,6 +115,7 @@ class _AppearanceThemeScreenState extends State<AppearanceThemeScreen> {
   static String? _subtitleForTheme(AppLocalizations l10n, ThemeSpec spec) {
     return switch (spec.id) {
       ThemeRegistry.moonfinId => l10n.themeMoonfinSubtitle,
+      ThemeRegistry.redId => l10n.themeRedSubtitle,
       ThemeRegistry.neonPulseId => l10n.themeNeonPulseSubtitle,
       ThemeRegistry.glassId => l10n.themeGlassSubtitle,
       ThemeRegistry.eightbitHeroId => l10n.theme8BitHeroSubtitle,
@@ -123,10 +125,11 @@ class _AppearanceThemeScreenState extends State<AppearanceThemeScreen> {
 
   static int _themeSortRank(String id) {
     if (id == ThemeRegistry.moonfinId) return 0;
-    if (id == ThemeRegistry.neonPulseId) return 1;
-    if (id == ThemeRegistry.glassId) return 2;
-    if (id == ThemeRegistry.eightbitHeroId) return 3;
-    return 4;
+    if (id == ThemeRegistry.redId) return 1;
+    if (id == ThemeRegistry.neonPulseId) return 2;
+    if (id == ThemeRegistry.glassId) return 3;
+    if (id == ThemeRegistry.eightbitHeroId) return 4;
+    return 5;
   }
 }
 

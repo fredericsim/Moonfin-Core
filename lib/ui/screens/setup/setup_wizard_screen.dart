@@ -630,6 +630,7 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
             VisualThemeId.neonPulse => l10n.themeNeonPulse,
             VisualThemeId.glass => l10n.themeGlass,
             VisualThemeId.eightbitHero => l10n.theme8BitHero,
+            VisualThemeId.red => l10n.themeRed,
           },
           hint: '${l10n.setupTourMoreHeader}: $more',
           selected: active == theme,
@@ -839,9 +840,7 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
             children: [
               Row(
                 children: [
-                  _StepCount(
-                    text: l10n.setupStepOf(_index + 1, _steps.length),
-                  ),
+                  _StepCount(text: l10n.setupStepOf(_index + 1, _steps.length)),
                   const SizedBox(width: AppSpacing.spaceSm),
                   Flexible(child: _SettingChip(label: path.last)),
                 ],
@@ -1047,7 +1046,8 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
     final client = _client;
     if (client == null || _moonbaseInstalled || _dialogOpen) return;
     _dialogOpen = true;
-    final isAdmin = GetIt.instance.isRegistered<UserRepository>() &&
+    final isAdmin =
+        GetIt.instance.isRegistered<UserRepository>() &&
         (GetIt.instance<UserRepository>().currentUser?.isAdministrator ??
             false);
     final installed = await showMoonbaseDialog(

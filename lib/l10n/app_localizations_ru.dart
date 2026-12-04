@@ -10,6 +10,13 @@ class AppLocalizationsRu extends AppLocalizations {
   AppLocalizationsRu([String locale = 'ru']) : super(locale);
 
   @override
+  String get themeRed => 'Red';
+
+  @override
+  String get themeRedSubtitle =>
+      'Near-black backgrounds, charcoal surfaces, and bold red accents.';
+
+  @override
   String get appTitle => 'Moonfin';
 
   @override

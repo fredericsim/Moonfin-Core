@@ -197,7 +197,7 @@ class AppTheme {
     );
   }
 
-  static final darkTheme = buildTheme(ThemeRegistry.resolveById(ThemeRegistry.moonfinId));
+  static final darkTheme = buildTheme(ThemeRegistry.resolveById(ThemeRegistry.defaultId));
 
   static const _fadeScaleTransitions = PageTransitionsTheme(
     builders: {

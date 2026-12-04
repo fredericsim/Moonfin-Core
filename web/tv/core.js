@@ -87,12 +87,12 @@
   function playbackRequest(userId, options, hls) {
     if (!options.mediaSourceId) { throw new Error('Choose a media source before negotiating playback.'); }
     return {
-      UserId: userId, StartTimeTicks: 0, IsPlayback: true, AutoOpenLiveStream: false,
+      UserId: userId, StartTimeTicks: 0, IsPlayback: true, AutoOpenLiveStream: !!options.live,
       MediaSourceId: options.mediaSourceId,
       MaxStreamingBitrate: options.bitrate, MaxAudioChannels: 2,
       // A static file cannot portably select an audio track in TV browsers.
       // Let Jellyfin remux the selected audio, retaining stream copy when possible.
-      EnableDirectPlay: !options.compatibility && !explicitAudio(options), EnableDirectStream: !options.compatibility,
+      EnableDirectPlay: !options.live && !options.compatibility && !explicitAudio(options), EnableDirectStream: !options.compatibility && !options.live,
       EnableTranscoding: true, AllowVideoStreamCopy: !options.compatibility, AllowAudioStreamCopy: !options.compatibility,
       AudioStreamIndex: options.audio === null ? undefined : options.audio,
       SubtitleStreamIndex: options.subtitle,
@@ -118,7 +118,8 @@
       ItemId: itemId, MediaSourceId: playback.source.Id, PlaySessionId: playback.playSessionId,
       PositionTicks: Math.round(Math.max(0, Number(seconds) || 0) * 10000000),
       IsPaused: !!paused, IsMuted: false, CanSeek: true, PlayMethod: playback.method,
-      AudioStreamIndex: playback.audio, SubtitleStreamIndex: playback.subtitle
+      AudioStreamIndex: playback.audio, SubtitleStreamIndex: playback.subtitle,
+      LiveStreamId: playback.source.LiveStreamId
     };
   }
   function formatTime(seconds) {

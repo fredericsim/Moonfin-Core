@@ -1,5 +1,13 @@
 {
   "@@locale": "en",
+  "themeRed": "Red",
+  "themeRedSubtitle": "Near-black backgrounds, charcoal surfaces, and bold red accents.",
+  "@themeRed": {
+    "description": "Display name for the Red appearance theme"
+  },
+  "@themeRedSubtitle": {
+    "description": "Preview description for the Red appearance theme"
+  },
   "appTitle": "Moonfin",
   "@appTitle": {
     "description": "The application title"

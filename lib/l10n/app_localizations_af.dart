@@ -10,6 +10,13 @@ class AppLocalizationsAf extends AppLocalizations {
   AppLocalizationsAf([String locale = 'af']) : super(locale);
 
   @override
+  String get themeRed => 'Red';
+
+  @override
+  String get themeRedSubtitle =>
+      'Near-black backgrounds, charcoal surfaces, and bold red accents.';
+
+  @override
   String get appTitle => 'Moonfin';
 
   @override

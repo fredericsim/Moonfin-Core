@@ -5,6 +5,11 @@ It uses buildless ES5 JavaScript, XMLHttpRequest, system fonts and ordinary HTML
 controls. It does not require WebAssembly, a service worker, an app-store account,
 or a TV developer-mode installation. No new backend service is needed.
 
+This entry is specifically for TV browsers. The separate
+[installed Samsung TV app](samsung-tv-install.md) shares its API/browsing engine
+and adds native AVPlay, automatic server selection, favorites and Live TV.
+Those installed-only modules are not loaded by this browser page.
+
 ## Opening it
 
 With the usual Moonbase deployment, open:
@@ -52,8 +57,10 @@ Series and season pages use a compact header with Back beside the title, a
 two-line title limit and no large artwork/description block above the cards.
 The full title remains in the heading's accessible text and tooltip.
 Title details include resume/start-over, audio/subtitle selection and quality.
+Home uses a small artwork tint near the top right, following the focused title and
+fading into the near-black background behind the rows.
 
-- Arrow keys move between visible controls; focused controls have a yellow outline.
+- Arrow keys move between visible controls; focused controls have a red outline.
 - OK/Enter activates buttons. Up/down move between form fields; left/right edit
   text. On a dropdown, arrows navigate to other controls until you press OK to
   choose a value. While choosing, arrows change the value, OK confirms, and Back
@@ -189,7 +196,7 @@ test from a deployment served by the Jellyfin origin instead.
 
 ## Verification
 
-The automated suite requires Node 22+ and an installed Google Chrome. Test-only
+The automated suite requires Python 3, Node 22+ and an installed Google Chrome. Test-only
 dependencies stay under `test/tv-browser/`; the frontend has no npm runtime deps.
 
 ```sh
