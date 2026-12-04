@@ -42,8 +42,15 @@ login wall. Google sign-in is not added to other clients by this frontend.
 
 ## Browsing and remote controls
 
-Home includes Continue watching, Up next, recent movies and recent series. Library
-shortcuts and search use pages of 24 items. Series open their seasons and episodes.
+Home has buttons for Continue watching, Up next, recent movies and recent series,
+with one shelf visible at a time. More/Previous titles page through longer shelves;
+returning from a title restores its shelf and page. Libraries, search, seasons and
+episodes use pages of six titles to avoid long vertical grids. Compact layouts
+are checked at 960×540, 1280×648 and 1920×1080. Long descriptions can be expanded,
+and ordinary scrolling remains available for unusually long text and errors.
+Series and season pages use a compact header with Back beside the title, a
+two-line title limit and no large artwork/description block above the cards.
+The full title remains in the heading's accessible text and tooltip.
 Title details include resume/start-over, audio/subtitle selection and quality.
 
 - Arrow keys move between visible controls; focused controls have a yellow outline.
@@ -55,8 +62,19 @@ Title details include resume/start-over, audio/subtitle selection and quality.
   screen. During playback they stop the movie first.
 - Media play/pause/stop/rewind/fast-forward keys are handled when the browser
   delivers them. When playback controls are hidden, left/right seek 30 seconds.
-- The controls include pause/play, seek, fullscreen and stop. Fullscreen is
-  best-effort because some TV browsers reserve it. Stop, Back, playback errors
+- Playback controls hide after four seconds without input while playing. Repeated
+  playback events and stationary TV-pointer jitter do not keep them open. OK/Up
+  brings them back; OK on hidden controls does not pause the movie. Down or
+  **Hide controls** hides them immediately. Pause and buffering keep controls visible
+  unless explicitly hidden. Back still stops playback.
+- **Watch full screen** on title details requests fullscreen from the initial
+  remote click, before asynchronous stream negotiation can lose browser permission.
+  The player's **Full screen / Exit full screen** button (or F on a keyboard)
+  toggles it without stopping playback. Standard and prefixed element APIs fall
+  back to native WebKit video fullscreen when available. Some TV browsers reserve
+  toolbar hiding; if every API is unavailable or rejected, playback still fills
+  the browser page and an explanation appears. True screen fullscreen must be
+  checked on the physical TV. Stop, Back, playback errors
   and completion exit the player's standard, WebKit or Mozilla fullscreen before
   hiding/unloading it, including native WebKit video fullscreen. An unrelated
   fullscreen element is left alone.

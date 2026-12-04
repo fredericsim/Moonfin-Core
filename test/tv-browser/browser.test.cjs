@@ -83,8 +83,8 @@ function handler(req, res) {
     if (url.pathname === '/Users/Me') { json(res, user); return; }
     if (url.pathname === '/Users/viewer/Views') { json(res, { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies' }, { Id: 'shows', Name: 'Series', CollectionType: 'tvshows' }] }); return; }
     if (url.pathname === '/Users/viewer/Items/movie-1') { json(res, fixture.hostileTitle ? { ...movie, Name: '<img src=x onerror=alert(1)>', Overview: '<script>alert(1)</script>' } : fixture.noItemSources ? { ...movie, MediaSources: [] } : movie); return; }
-    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, series); return; }
-    if (url.pathname === '/Users/viewer/Items/season-1') { json(res, season); return; }
+    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, fixture.longCollections ? {...series, Name: series.Name + ' — The complete adventures across distant worlds'.repeat(8), Overview: 'A long series description. '.repeat(150), OfficialRating: 'TV-14'} : series); return; }
+    if (url.pathname === '/Users/viewer/Items/season-1') { json(res, fixture.longCollections ? {...season, Name: season.Name + ' — A new chapter across distant worlds'.repeat(8), Overview: 'A long season description. '.repeat(150)} : season); return; }
     if (url.pathname === '/Users/viewer/Items/episode-1') { json(res, episode); return; }
     if (url.pathname === '/Shows/series-1/Seasons') {
       // The real seasons endpoint always returns the whole list, ignoring paging.
@@ -123,9 +123,12 @@ function handler(req, res) {
     if (url.pathname === '/Users/viewer/Items') {
       let items;
       if (url.searchParams.get('SearchTerm')) { items = url.searchParams.get('SearchTerm') === 'missing' ? [] : [movie, series]; }
-      else if (url.searchParams.get('ParentId')) { items = Array.from({ length: Number(url.searchParams.get('StartIndex')) > 0 ? 2 : 24 }, (_, i) => ({ ...movie, Id: `movie-${i + 1}`, Name: i === 0 ? movie.Name : `Library movie ${i + 1}` })); }
+      else if (url.searchParams.get('ParentId')) {
+        const start = Number(url.searchParams.get('StartIndex') || 0), limit = Number(url.searchParams.get('Limit') || 6);
+        items = Array.from({ length: Math.min(limit, 26 - start) }, (_, i) => ({ ...movie, Id: `movie-${start + i + 1}`, Name: start + i === 0 ? movie.Name : `Library movie ${start + i + 1}` }));
+      }
       else if (url.searchParams.get('IncludeItemTypes') === 'Series') { items = [series]; }
-      else { items = Array.from({ length: 6 }, (_, i) => ({ ...movie, Id: `movie-${i + 1}`, Name: ['The Last Observatory', 'Across the Water', 'After the Rain', 'Northern Lights', 'A Place in Time', 'The Quiet Hours'][i] })); }
+      else { items = Array.from({ length: fixture.recentCount || 6 }, (_, i) => ({ ...movie, Id: `movie-${i + 1}`, Name: ['The Last Observatory', 'Across the Water', 'After the Rain', 'Northern Lights', 'A Place in Time', 'The Quiet Hours'][i] || `Recent movie ${i + 1}` })); }
       json(res, { Items: items, TotalRecordCount: url.searchParams.get('ParentId') ? 26 : items.length }); return;
     }
     if (url.pathname.startsWith('/Sessions/') || url.pathname === '/Videos/ActiveEncodings') { res.writeHead(204); res.end(); return; }
@@ -220,7 +223,7 @@ test('review: a closed dropdown lets the D-pad return to Play, with explicit cho
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Play|Resume/);
   await quality.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown');
   assert.equal(await quality.inputValue(), '4000000');
-  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowRight');
   assert.equal(await page.getByLabel('Audio', { exact: true }).evaluate(node => node === document.activeElement), true);
   await quality.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Escape');
   assert.equal(await quality.inputValue(), '4000000');
@@ -359,23 +362,23 @@ test('review: stopping playback leaves unrelated document fullscreen alone', asy
   assert.equal(await page.evaluate(() => window.__unrelatedFullscreenExits), 0);
 });
 test('review: seasons are paged locally because Jellyfin returns every season', async () => {
-  fixture.seasonCount = 30; await login(); await page.getByRole('button', { name: series.Name, exact: true }).click();
-  await page.locator('main .card').first().waitFor(); assert.equal(await page.locator('main .card').count(), 24);
+  fixture.seasonCount = 10; await login(); await page.getByRole('button', { name: 'Recently added series', exact: true }).click(); await page.getByRole('button', { name: series.Name, exact: true }).click();
+  await page.locator('main .card').first().waitFor(); assert.equal(await page.locator('main .card').count(), 6);
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
-  await page.getByRole('button', { name: 'Season 25', exact: true }).waitFor();
-  assert.equal(await page.locator('main .card').count(), 6);
+  await page.getByRole('button', { name: 'Season 7', exact: true }).waitFor();
+  assert.equal(await page.locator('main .card').count(), 4);
   assert.equal(await page.getByRole('button', { name: 'Next page', exact: true }).count(), 0);
   assert.equal(fixture.requests.filter(req => req.path.endsWith('/Seasons')).every(req => !('StartIndex' in req.query) && !('Limit' in req.query)), true);
   await page.getByRole('button', { name: 'Previous page', exact: true }).click();
   await page.getByRole('button', { name: 'Season 1', exact: true }).waitFor();
 });
 test('review: episodes keep server-side paging without slicing a second time', async () => {
-  fixture.episodeCount = 30; await login(); await page.getByRole('button', { name: series.Name, exact: true }).click();
+  fixture.episodeCount = 10; await login(); await page.getByRole('button', { name: 'Recently added series', exact: true }).click(); await page.getByRole('button', { name: series.Name, exact: true }).click();
   await page.getByRole('button', { name: 'Season 1', exact: true }).click();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
-  await page.getByRole('button', { name: `${series.Name} · Episode 25`, exact: true }).waitFor();
-  assert.equal(await page.locator('main .card').count(), 6);
-  assert.equal(fixture.requests.some(req => req.path.endsWith('/Episodes') && req.query.StartIndex === '24' && req.query.Limit === '24'), true);
+  await page.getByRole('button', { name: `${series.Name} · Episode 7`, exact: true }).waitFor();
+  assert.equal(await page.locator('main .card').count(), 4);
+  assert.equal(fixture.requests.some(req => req.path.endsWith('/Episodes') && req.query.StartIndex === '6' && req.query.Limit === '6'), true);
 });
 test('review: cross-origin VTT subtitles load on the real video element', async () => {
   await context.close(); context = await browser.newContext(); context.setDefaultTimeout(8000); page = await context.newPage();
@@ -483,7 +486,7 @@ test('libraries page in small batches, search works and a series opens seasons a
   await login(); await page.getByRole('button', { name: 'Movies', exact: true }).click();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
   await page.getByText('Page 2', { exact: true }).waitFor();
-  assert.equal(fixture.requests.some(req => req.query.ParentId === 'movies' && req.query.StartIndex === '24' && req.query.Limit === '24'), true);
+  assert.equal(fixture.requests.some(req => req.query.ParentId === 'movies' && req.query.StartIndex === '6' && req.query.Limit === '6'), true);
   await page.getByRole('button', { name: 'Search', exact: true }).first().click();
   await page.getByRole('searchbox').fill('horizon'); await page.getByRole('searchbox').press('Enter');
   await page.getByRole('button', { name: series.Name, exact: true }).click();
@@ -844,9 +847,186 @@ test('expired sessions return to sign-in and server metadata is rendered as text
 });
 test('home is readable at 1080p and captures a fixture-only preview', async () => {
   await page.setViewportSize({ width: 1920, height: 1080 }); await login();
-  await page.getByRole('heading', { name: 'Recently added series', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Recently added series', exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('main .card').length >= 10);
   const errors = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, focused: document.activeElement.getAttribute('data-focus-key'), flutter: !!window._flutter }));
   assert.equal(errors.overflow, false); assert.equal(errors.flutter, false);
   await page.screenshot({ path: path.join(root, '.context/tv-browser-preview.png'), fullPage: false });
 });
+
+
+test('alternate playback hides controls despite repeated playing events and TV pointer jitter', async () => {
+  fixture.fakeHls = true;
+  await login(); await detail();
+  await page.getByLabel('Compatibility playback (convert video on the server)', {exact: true}).check();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await rejectNativeHls(); await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click(); await waitStarts(2);
+  await page.clock.install(); await page.keyboard.press('ArrowUp');
+  await page.evaluate(() => document.getElementById('player').dispatchEvent(new MouseEvent('mousemove', {clientX: 100, clientY: 100})));
+  for (let i = 0; i < 5; i++) {
+    await page.clock.runFor(1000);
+    await page.evaluate(() => {
+      document.getElementById('video').dispatchEvent(new Event('playing'));
+      document.getElementById('player').dispatchEvent(new MouseEvent('mousemove', {clientX: 101, clientY: 100}));
+    });
+  }
+  assert.equal(await page.locator('#player-panel').isVisible(), false);
+  assert.equal(await page.locator('#video').evaluate(v => v.paused), false);
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#player-panel').isVisible(), true);
+  assert.equal(await page.locator('#video').evaluate(v => v.paused), false, 'OK reveals controls without pausing');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#video').evaluate(v => v.paused), true);
+  await page.clock.runFor(5000);
+  assert.equal(await page.locator('#player-panel').isVisible(), true, 'paused controls stay visible');
+  await page.getByRole('button', {name: 'Hide controls', exact: true}).click();
+  assert.equal(await page.locator('#player-panel').isVisible(), false);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('#player-panel').isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#player').isVisible(), false);
+});
+
+test('fullscreen falls back to legacy video fullscreen when container entry is rejected', async () => {
+  await login(); await detail(); await page.getByRole('button', {name: 'Resume at 0:12', exact: true}).click(); await waitStarts(1);
+  await mockFullscreen('video-old');
+  await page.evaluate(() => {
+    Object.defineProperty(document.getElementById('player'), 'requestFullscreen', {configurable: true, value: function () {window.__rejectedContainer = true; return Promise.reject(new Error('container unsupported'));}});
+  });
+  await page.getByRole('button', {name: 'Full screen', exact: true}).click();
+  await page.waitForFunction(() => window.__fullscreenFixture.active);
+  await page.getByRole('button', {name: 'Exit full screen', exact: true}).click();
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+  assert.equal(await page.locator('#player').isVisible(), true);
+  assert.equal(await page.locator('#video').evaluate(v => v.paused), false);
+});
+
+test('Watch full screen requests fullscreen during the remote click, before negotiation finishes', async () => {
+  fixture.playbackDelay = 200;
+  await login(); await detail(); await mockFullscreen('standard');
+  await page.evaluate(() => {
+    const player = document.getElementById('player'), enter = player.requestFullscreen;
+    Object.defineProperty(player, 'requestFullscreen', {configurable: true, value: function () {window.__enteredWithGesture = navigator.userActivation.isActive; return enter.call(this);}});
+  });
+  await page.getByRole('button', {name: 'Watch full screen', exact: true}).click();
+  assert.equal(await page.evaluate(() => window.__enteredWithGesture), true);
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+  await waitStarts(1); await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+});
+
+for (const viewport of [{width: 960, height: 540}, {width: 1280, height: 648}, {width: 1920, height: 1080}]) {
+  test(`TV pages fit ${viewport.width}x${viewport.height} without vertical scrolling`, async () => {
+    fixture.seasonCount = 10; fixture.episodeCount = 10; fixture.recentCount = 12;
+    await page.setViewportSize(viewport); await login();
+    async function fits(label) {
+      if (label === 'home' || label === 'movie details') await page.screenshot({path: path.join(root, '.context/tv-comfort-' + label.replace(/ /g, '-') + '-' + viewport.width + '.png')});
+      const size = await page.evaluate(() => ({width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, boxes: ['#header','#main','#footer','.shelf-tabs','.row:not([hidden])','.cards'].map(q => {const e=document.querySelector(q); return [q, e && e.getBoundingClientRect().toJSON()];})}));
+      assert.ok(size.scrollWidth <= size.width + 1, label + ' horizontal: ' + JSON.stringify(size));
+      assert.ok(size.scrollHeight <= size.height + 1, label + ' vertical: ' + JSON.stringify(size));
+    }
+    await page.getByRole('button', {name: 'Recently added movies', exact: true}).click();
+    await page.locator('.row:not([hidden]) .card').last().waitFor(); await fits('home');
+    if (viewport.width === 960) await page.screenshot({path: path.join(root, '.context/tv-comfort-home-960.png')});
+    await page.locator('.row:not([hidden]) .card').first().click();
+    await page.getByRole('button', {name: 'Resume at 0:12', exact: true}).waitFor(); await fits('movie details');
+    if (viewport.width === 960) await page.screenshot({path: path.join(root, '.context/tv-comfort-detail-960.png')});
+    await page.getByRole('button', {name: 'Movies', exact: true}).click();
+    await page.getByRole('button', {name: 'Next page', exact: true}).waitFor();
+    assert.equal(await page.locator('main .card').count(), 6); await fits('library');
+    await page.getByRole('button', {name: 'Search', exact: true}).first().click();
+    await page.getByRole('searchbox').fill('horizon'); await page.getByRole('searchbox').press('Enter');
+    await page.getByRole('button', {name: series.Name, exact: true}).waitFor(); await fits('search');
+    await page.getByRole('button', {name: series.Name, exact: true}).click();
+    await page.getByRole('button', {name: 'Season 1', exact: true}).waitFor(); await fits('seasons');
+    await page.getByRole('button', {name: 'Season 1', exact: true}).click();
+    await page.locator('main .card').first().waitFor(); await fits('episodes');
+  });
+}
+
+
+test('home shelf paging keeps every fetched title reachable and restores the page on Back', async () => {
+  fixture.recentCount = 12;
+  await page.setViewportSize({width: 960, height: 540}); await login();
+  await page.getByRole('button', {name: 'Recently added movies', exact: true}).click();
+  await page.getByRole('button', {name: 'More titles', exact: true}).click();
+  const cards = page.locator('.row:not([hidden]) .card');
+  assert.equal(await cards.count(), 6);
+  assert.equal(await cards.first().getAttribute('data-focus-key'), 'movie-7');
+  await page.evaluate(() => document.querySelector('.row:not([hidden]) .card').focus());
+  await page.keyboard.press('Enter');
+  // This fixture intentionally only serves detail data for movie-1, so return
+  // from the unavailable-title screen and verify the shelf cursor survives.
+  await page.locator('main .error').waitFor(); await page.keyboard.press('Escape');
+  await page.getByRole('button', {name: 'Previous titles', exact: true}).waitFor();
+  assert.equal(await page.locator('.row:not([hidden]) .card').first().getAttribute('data-focus-key'), 'movie-7');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'movie-7');
+  await page.getByRole('button', {name: 'Previous titles', exact: true}).click();
+  assert.equal(await page.locator('.row:not([hidden]) .card').first().getAttribute('data-focus-key'), 'movie-1');
+});
+
+test('unavailable fullscreen leaves playback running with a readable explanation', async () => {
+  await login(); await detail(); await page.getByRole('button', {name: 'Resume at 0:12', exact: true}).click(); await waitStarts(1);
+  await page.evaluate(() => {
+    for (const node of [document.getElementById('player'), document.getElementById('video')]) {
+      for (const key of ['requestFullscreen','webkitRequestFullscreen','webkitRequestFullScreen','mozRequestFullScreen','msRequestFullscreen','webkitEnterFullscreen','webkitEnterFullScreen']) {
+        Object.defineProperty(node, key, {configurable: true, value: undefined});
+      }
+    }
+  });
+  await page.getByRole('button', {name: 'Full screen', exact: true}).click();
+  assert.match(await page.locator('#notice').textContent(), /cannot hide its toolbar/);
+  assert.equal(await page.locator('#video').evaluate(v => v.paused), false);
+  assert.equal(await page.locator('#player').isVisible(), true);
+});
+
+test('a rejected fullscreen request cannot open a native fallback after Stop', async () => {
+  await login(); await detail(); await page.getByRole('button', {name: 'Resume at 0:12', exact: true}).click(); await waitStarts(1);
+  await mockFullscreen('video-old');
+  await page.evaluate(() => {
+    Object.defineProperty(document.getElementById('player'), 'requestFullscreen', {configurable: true, value: () => new Promise((resolve, reject) => {window.__rejectFullscreen = reject;})});
+  });
+  await page.getByRole('button', {name: 'Full screen', exact: true}).click();
+  await page.getByRole('button', {name: 'Stop', exact: true}).click();
+  await page.evaluate(() => window.__rejectFullscreen(new Error('late denial')));
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+
+test('legacy fullscreen error events retry native video fullscreen', async () => {
+  await login(); await detail(); await page.getByRole('button', {name: 'Resume at 0:12', exact: true}).click(); await waitStarts(1);
+  await mockFullscreen('video-old');
+  await page.evaluate(() => {
+    Object.defineProperty(document.getElementById('player'), 'webkitRequestFullScreen', {configurable: true, value: function () {
+      setTimeout(() => document.dispatchEvent(new Event('webkitfullscreenerror')), 0);
+    }});
+  });
+  await page.getByRole('button', {name: 'Full screen', exact: true}).click();
+  await page.waitForFunction(() => window.__fullscreenFixture.active);
+  await page.getByRole('button', {name: 'Stop', exact: true}).click();
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+});
+
+for (const viewport of [{width: 960, height: 540}, {width: 1280, height: 648}]) {
+  test(`long series and season pages fit ${viewport.width}x${viewport.height}`, async () => {
+    fixture.longCollections = true; fixture.seasonCount = 30; fixture.episodeCount = 30;
+    await page.setViewportSize(viewport); await login();
+    await page.getByRole('button', {name: 'Recently added series', exact: true}).click();
+    await page.getByRole('button', {name: series.Name, exact: true}).click();
+    async function fits(label) {
+      await page.getByRole('button', {name: 'Next page', exact: true}).waitFor();
+      const size = await page.evaluate(() => ({width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight}));
+      assert.ok(size.scrollHeight <= size.height + 1 && size.scrollWidth <= size.width + 1, label + ': ' + JSON.stringify(size));
+      assert.equal(await page.locator('main .card').count(), 6);
+      if (viewport.width === 960) await page.screenshot({path: path.join(root, '.context/tv-compact-' + label + '-960.png')});
+    }
+    await fits('series');
+    await page.getByRole('button', {name: 'Next page', exact: true}).click();
+    await page.getByRole('button', {name: 'Season 7', exact: true}).waitFor(); await fits('series-page-2');
+    await page.getByRole('button', {name: 'Previous page', exact: true}).click();
+    await page.getByRole('button', {name: 'Season 1', exact: true}).click(); await fits('season');
+    await page.getByRole('button', {name: 'Next page', exact: true}).click();
+    await page.getByRole('button', {name: `${series.Name} · Episode 7`, exact: true}).waitFor(); await fits('season-page-2');
+  });
+}

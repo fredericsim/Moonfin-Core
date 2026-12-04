@@ -14,6 +14,8 @@
   var playerOptions = null, bufferingTimer = null, detailPlayback = null;
   var playbackTransport = 'Not attached', playbackErrorBox = null;
   var cancelPlayerScript = null;
+  var pageSize = 6, homeShelf = 0, homePages = [], pointerX = null, pointerY = null;
+  var fullscreenFailure = null;
   var fieldId = 0, selectEdit = null;
   var deviceId = readStore('moonfin.tv.device') || ('tv-' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).substring(2, 12));
   writeStore('moonfin.tv.device', deviceId);
@@ -27,7 +29,7 @@
     if (typeof text !== 'undefined') { node.appendChild(document.createTextNode(String(text))); }
     return node;
   }
-  function clear(node) { if (node === main) { finishSelectEdit(false); detailPlayback = null; } while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function clear(node) { if (node === main) { finishSelectEdit(false); detailPlayback = null; main.className = ''; } while (node.firstChild) { node.removeChild(node.firstChild); } }
   function button(text, action, className) {
     var node = el('button', className || '', text); node.type = 'button'; node.onclick = action; return node;
   }
@@ -138,6 +140,7 @@
     signedIn();
   }
   function signedIn() {
+    homeShelf = 0; homePages = [];
     generation++; routes = [{ name: 'home' }]; routeIndex = 0; route = routes[0];
     try { window.history.replaceState({ moonfinTv: true, route: route, index: 0 }, '', '#home'); } catch (ignore) {}
     renderNav(); renderRoute();
@@ -302,6 +305,7 @@
   document.getElementById('brand').onclick = function (event) { event.preventDefault(); if (session) { navigate({ name: 'home' }); } };
   function renderRoute() {
     generation++; clear(main); window.scrollTo(0, 0); focus(main);
+    main.className = 'screen-' + route.name;
     if (route.name === 'home') { renderHome(); }
     else if (route.name === 'detail') { renderDetail(route.id); }
     else if (route.name === 'search') { renderSearch(); }
@@ -310,7 +314,7 @@
   function restoreFocus() {
     var saved = screenFocus[routeKey(route)], nodes = main.querySelectorAll('[data-focus-key]'), i;
     if (saved && saved.key) {
-      for (i = 0; i < nodes.length; i++) { if (nodes[i].getAttribute('data-focus-key') === saved.key) { focus(nodes[i]); window.scrollTo(0, saved.scroll); return; } }
+      for (i = 0; i < nodes.length; i++) { if (nodes[i].getAttribute('data-focus-key') === saved.key && nodes[i].getClientRects().length) { focus(nodes[i]); window.scrollTo(0, saved.scroll); return; } }
     }
     if (document.activeElement === document.body || document.activeElement === main) { focusMain(); }
   }
@@ -345,9 +349,16 @@
   }
   function renderHome() {
     heading('What are we watching?', 'Pick up where you left off, or find your next favorite.');
-    var current = generation, user = encodeURIComponent(session.userId);
+    var current = generation, user = encodeURIComponent(session.userId), shelves = [], tabs = el('div', 'shelf-tabs');
+    tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Home shelves'); main.appendChild(tabs);
+    function selectShelf(index) {
+      homeShelf = index;
+      shelves.forEach(function (shelf, i) { shelf.section.hidden = i !== index; shelf.tab.setAttribute('aria-pressed', i === index ? 'true' : 'false'); });
+    }
     function shelf(title, path, params) {
       var section = el('section', 'row'); section.appendChild(el('h2', '', title));
+      var index = shelves.length, tab = button(title, function () { selectShelf(index); });
+      shelves.push({ section: section, tab: tab }); tabs.appendChild(tab); selectShelf(homeShelf);
       var content = el('div', '', 'Loading…'); section.appendChild(content); main.appendChild(section);
       request('GET', path, params, null, function (error, result) {
         if (current !== generation) { return; } clear(content);
@@ -355,7 +366,18 @@
         else {
           var items = result && result.Items || [];
           if (!items.length) { content.appendChild(el('p', 'muted', 'Nothing here yet.')); }
-          else { cards(content, items); }
+          else {
+            var page = Math.min(homePages[index] || 0, Math.floor((items.length - 1) / pageSize));
+            function draw() {
+              homePages[index] = page;
+              clear(content); cards(content, items.slice(page * pageSize, (page + 1) * pageSize));
+              var paging = el('div', 'page-actions');
+              if (page > 0) { paging.appendChild(button('Previous titles', function () { page--; draw(); focus(content.querySelector('.card')); })); }
+              if ((page + 1) * pageSize < items.length) { paging.appendChild(button('More titles', function () { page++; draw(); focus(content.querySelector('.card')); })); }
+              content.appendChild(paging);
+            }
+            draw();
+          }
         }
         restoreFocus();
       });
@@ -368,7 +390,7 @@
   }
   function listing(container, params, pageRoute) {
     var current = generation, page = pageRoute.page || 0;
-    params.StartIndex = page * 24; params.Limit = 24; params.EnableTotalRecordCount = true;
+    params.StartIndex = page * pageSize; params.Limit = pageSize; params.EnableTotalRecordCount = true;
     params.Fields = 'PrimaryImageAspectRatio'; params.ImageTypeLimit = 1; params.EnableImageTypes = 'Primary';
     var status = el('p', 'muted', 'Loading titles…'); container.appendChild(status);
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items', params, null, function (error, result) {
@@ -385,7 +407,7 @@
         }));
       }
       if (page > 0) { pageButton('Previous page', page - 1); }
-      if (result && (typeof result.TotalRecordCount === 'number' ? (page + 1) * 24 < result.TotalRecordCount : items.length === 24)) { pageButton('Next page', page + 1); }
+      if (result && (typeof result.TotalRecordCount === 'number' ? (page + 1) * pageSize < result.TotalRecordCount : items.length === pageSize)) { pageButton('Next page', page + 1); }
       if (items.length) { actions.appendChild(el('span', 'muted', 'Page ' + (page + 1))); }
       container.appendChild(actions); restoreFocus();
     });
@@ -408,32 +430,42 @@
     var current = generation, status = el('p', 'muted', 'Loading title…'); main.appendChild(status);
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items/' + encodeURIComponent(id), { Fields: 'MediaSources,MediaStreams,Overview' }, null, function (error, item) {
       if (current !== generation) { return; } clear(main);
-      main.appendChild(button('Back', back));
+      main.className = 'screen-detail';
+      var backButton = button('Back', back); main.appendChild(backButton);
       if (error || !item) { errorBox(main, error ? error.message : 'This title is unavailable.', function () { renderRoute(); }); focusMain(); return; }
       var details = el('div', 'row'), art = el('div', 'detail-art'); art.appendChild(poster(item)); details.appendChild(art);
       var copy = el('div', 'detail-copy'); copy.appendChild(el('p', 'eyebrow', item.Type === 'Episode' ? item.SeriesName || 'EPISODE' : item.Type || 'YOUR LIBRARY'));
-      copy.appendChild(el('h1', '', item.Name));
+      var title = el('h1', '', item.Name); title.title = item.Name; copy.appendChild(title);
       copy.appendChild(el('p', 'metadata', [item.ProductionYear, item.OfficialRating, item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(function (part) { return !!part; }).join('  ·  ')));
-      copy.appendChild(el('p', 'overview', item.Overview || ''));
+      var overview = el('p', 'overview', item.Overview || ''); copy.appendChild(overview);
+      if ((item.Overview || '').length > 60) {
+        var more = button('More about this title', function () {
+          var expanded = overview.className.indexOf('expanded') >= 0;
+          overview.className = expanded ? 'overview' : 'overview expanded'; more.textContent = expanded ? 'More about this title' : 'Less about this title';
+          more.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        }, 'overview-toggle'); more.setAttribute('aria-expanded', 'false'); copy.appendChild(more);
+      }
       details.appendChild(copy); main.appendChild(details);
       if (item.Type === 'Series' || item.Type === 'Season' || item.IsFolder) {
+        main.className = 'screen-children';
+        details.className = 'row collection-heading'; details.insertBefore(backButton, art);
         var childContent = el('section'); childContent.appendChild(el('h2', '', item.Type === 'Series' ? 'Seasons' : 'Episodes')); main.appendChild(childContent);
         var path = item.Type === 'Series' ? '/Shows/' + encodeURIComponent(item.Id) + '/Seasons' : '/Shows/' + encodeURIComponent(item.SeriesId || item.Id) + '/Episodes';
         var page = route.page || 0;
         var isSeasons = item.Type === 'Series';
         var params = { UserId: session.userId, SeasonId: item.Type === 'Season' ? item.Id : null, Fields: 'PrimaryImageAspectRatio' };
         // Jellyfin's Seasons endpoint returns the full list; Episodes supports paging.
-        if (!isSeasons) { params.StartIndex = page * 24; params.Limit = 24; params.EnableTotalRecordCount = true; }
+        if (!isSeasons) { params.StartIndex = page * pageSize; params.Limit = pageSize; params.EnableTotalRecordCount = true; }
         request('GET', path, params, null, function (childError, data) {
           if (current !== generation) { return; }
           if (childError) { errorBox(childContent, childError.message, function () { renderRoute(); }); }
           else if (!data || !data.Items || !data.Items.length) { childContent.appendChild(el('p', 'muted', 'No episodes available.')); }
           else {
-            var children = isSeasons ? data.Items.slice(page * 24, (page + 1) * 24) : data.Items;
+            var children = isSeasons ? data.Items.slice(page * pageSize, (page + 1) * pageSize) : data.Items;
             var total = isSeasons ? data.Items.length : data.TotalRecordCount;
             cards(childContent, children); var paging = el('div', 'page-actions');
             if (page > 0) { paging.appendChild(button('Previous page', function () { navigate({ name: 'detail', id: id, page: page - 1 }); })); }
-            if (typeof total === 'number' ? (page + 1) * 24 < total : children.length === 24) {
+            if (typeof total === 'number' ? (page + 1) * pageSize < total : children.length === pageSize) {
               paging.appendChild(button('Next page', function () { navigate({ name: 'detail', id: id, page: page + 1 }); }));
             }
             childContent.appendChild(paging);
@@ -457,8 +489,9 @@
     var audio = selectField('Audio', audios, ''), subtitle = selectField('Subtitles', subtitles, -1);
     var compatible = check('Compatibility playback (convert video on the server)', false);
     function resumeSeconds() { return item.UserData && item.UserData.PlaybackPositionTicks / 10000000 || 0; }
-    function play(position) {
+    function play(position, fullscreen) {
       startPlayback(item, { mediaSourceId: source && source.Id, bitrate: Number(quality.input.value), audio: audio.input.value === '' ? null : Number(audio.input.value), subtitle: Number(subtitle.input.value), compatibility: compatible.input.checked, position: position });
+      if (fullscreen) { enterPlayerFullscreen(); }
     }
     var playButton = button('', function () { var resume = resumeSeconds(); play(resume > 10 ? resume : 0); }, 'primary');
     var restartButton = button('Play from beginning', function () { play(0); });
@@ -468,6 +501,7 @@
     }
     detailPlayback = { item: item, button: playButton, refresh: refreshResume }; refreshResume();
     actions.appendChild(playButton); actions.appendChild(restartButton);
+    actions.appendChild(button('Watch full screen', function () { var resume = resumeSeconds(); play(resume > 10 ? resume : 0, true); }));
     options.appendChild(quality.label); if (audios.length > 1) { options.appendChild(audio.label); }
     if (subtitles.length > 1) { options.appendChild(subtitle.label); } options.appendChild(compatible.label);
     container.appendChild(actions); container.appendChild(options);
@@ -492,11 +526,21 @@
     var ua = navigator.userAgent;
     return /tizen|web[o0]s|netcast/i.test(ua) || !/Chrome|Chromium|Edg\//i.test(ua);
   }
-  function showControls() {
-    panel.hidden = false; clearTimeout(controlsTimer);
+  function hideControls() {
+    clearTimeout(controlsTimer); controlsTimer = null;
+    panel.hidden = true; player.className = 'controls-hidden'; video.focus();
+  }
+  function scheduleControlsHide() {
+    if (controlsTimer || panel.hidden || player.hidden) { return; }
     controlsTimer = setTimeout(function () {
-      if (!video.paused && !video.error && playbackStarted) { panel.hidden = true; video.focus(); }
-    }, 7000);
+      controlsTimer = null;
+      if (!video.paused && !video.error && playbackStarted && !document.getElementById('player-state').textContent) { hideControls(); }
+    }, 4000);
+  }
+  function showControls() {
+    if (player.hidden) { return; }
+    panel.hidden = false; player.className = ''; clearTimeout(controlsTimer); controlsTimer = null;
+    scheduleControlsHide();
   }
   function setPlayerState(text) { document.getElementById('player-state').textContent = text; if (text) { showControls(); } }
   function startPlayback(item, options) {
@@ -507,6 +551,7 @@
     lastPlayerFocus = document.activeElement; playerOptions = options; playbackItem = item; playbackStarted = false;
     pendingSeek = options.position; lastPosition = options.position;
     player.hidden = false; document.body.className = 'playing'; video.tabIndex = -1;
+    pointerX = null; pointerY = null; updateFullscreenButton();
     document.getElementById('player-title').textContent = itemLabel(item);
     document.getElementById('toggle-play').textContent = 'Pause';
     document.getElementById('player-time').textContent = C.formatTime(options.position);
@@ -648,7 +693,7 @@
     request('POST', '/Sessions/Playing' + (kind ? '/' + kind : ''), null, C.report(playbackItem.Id, playback, seconds, video.paused), done || function () {});
   }
   function exitPlayerFullscreen() {
-    var current = document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement || document.mozFullScreenElement;
+    var current = document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement || document.mozFullScreenElement || document.msFullscreenElement;
     function exit(receiver, method) {
       if (typeof method !== 'function') { return; }
       try {
@@ -661,13 +706,14 @@
       if (document.fullscreenElement && document.exitFullscreen) { exit(document, document.exitFullscreen); }
       else if (document.webkitFullscreenElement || document.webkitCurrentFullScreenElement) { exit(document, document.webkitExitFullscreen || document.webkitCancelFullScreen); }
       else if (document.mozFullScreenElement) { exit(document, document.mozCancelFullScreen); }
+      else if (document.msFullscreenElement) { exit(document, document.msExitFullscreen); }
     }
     // Native WebKit video fullscreen does not set a document fullscreen element.
     if (video.webkitDisplayingFullscreen) { exit(video, video.webkitExitFullscreen || video.webkitExitFullScreen); }
   }
   function stopPlayback(returnFocus, completed) {
     var wasOpen = !player.hidden;
-    playGeneration++; clearInterval(progressTimer); clearTimeout(controlsTimer); clearTimeout(bufferingTimer);
+    playGeneration++; fullscreenFailure = null; clearInterval(progressTimer); clearTimeout(controlsTimer); controlsTimer = null; clearTimeout(bufferingTimer);
     if (cancelPlayerScript) { cancelPlayerScript(); cancelPlayerScript = null; }
     if (playbackRequest) { playbackRequest.abort(); playbackRequest = null; }
     sendReport('Stopped');
@@ -735,14 +781,47 @@
   document.getElementById('seek-back').onclick = function () { seek(-30); };
   document.getElementById('seek-forward').onclick = function () { seek(30); };
   document.getElementById('stop-playback').onclick = function () { stopPlayback(true); };
+  document.getElementById('hide-controls').onclick = hideControls;
+  function isPlayerFullscreen() {
+    var current = document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+    return !!((current && (current === player || player.contains(current))) || video.webkitDisplayingFullscreen);
+  }
+  function updateFullscreenButton() {
+    var active = isPlayerFullscreen(); if (active) { fullscreenFailure = null; }
+    document.getElementById('fullscreen').textContent = active ? 'Exit full screen' : 'Full screen';
+  }
+  function enterPlayerFullscreen() {
+    var attempts = [], index = 0, current = playGeneration;
+    function add(receiver, name) { if (typeof receiver[name] === 'function') { attempts.push({ receiver: receiver, method: receiver[name] }); } }
+    ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'].forEach(function (name) { add(player, name); });
+    ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'].forEach(function (name) { add(video, name); });
+    function attempt() {
+      if (current !== playGeneration || player.hidden) { return; }
+      if (index >= attempts.length) { fullscreenFailure = null; showNotice('Video fills the page. This browser cannot hide its toolbar; try Full screen again once playback starts.'); return; }
+      var next = attempts[index++], settled = false;
+      function failed() { if (!settled) { settled = true; attempt(); } }
+      fullscreenFailure = failed;
+      try {
+        var result = next.method.call(next.receiver);
+        if (result && typeof result.then === 'function') { result.then(function () {
+          settled = true; if (fullscreenFailure === failed) { fullscreenFailure = null; }
+          if (current === playGeneration) { updateFullscreenButton(); }
+        }, failed); }
+        else { updateFullscreenButton(); }
+      } catch (ignore) { failed(); }
+    }
+    attempt();
+  }
   document.getElementById('fullscreen').onclick = function () {
-    var target = player.requestFullscreen || player.webkitRequestFullscreen || player.webkitRequestFullScreen || player.mozRequestFullScreen;
-    try {
-      if (target) { var result = target.call(player); if (result && result['catch']) { result['catch'](function () { showNotice('Full screen is unavailable.'); }); } }
-      else if (video.webkitEnterFullscreen || video.webkitEnterFullScreen) { (video.webkitEnterFullscreen || video.webkitEnterFullScreen).call(video); }
-      else { showNotice('Full screen is unavailable in this browser.'); }
-    } catch (ignore) { showNotice('Full screen is unavailable in this browser.'); }
+    if (isPlayerFullscreen()) { exitPlayerFullscreen(); updateFullscreenButton(); }
+    else { enterPlayerFullscreen(); }
   };
+  ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (name) { document.addEventListener(name, updateFullscreenButton); });
+  ['fullscreenerror', 'webkitfullscreenerror', 'mozfullscreenerror', 'MSFullscreenError'].forEach(function (name) {
+    document.addEventListener(name, function () { if (fullscreenFailure) { fullscreenFailure(); } });
+  });
+  video.addEventListener('webkitbeginfullscreen', updateFullscreenButton);
+  video.addEventListener('webkitendfullscreen', updateFullscreenButton);
   function applyPendingSeek() {
     if (!pendingSeek || player.hidden) { return; }
     try { video.currentTime = pendingSeek; if (Math.abs(video.currentTime - pendingSeek) < 2) { pendingSeek = 0; } } catch (ignore) {}
@@ -755,7 +834,7 @@
     if (!playbackStarted) {
       playbackStarted = true; sendReport(''); progressTimer = setInterval(function () { sendReport('Progress'); }, 10000);
     }
-    showControls();
+    scheduleControlsHide();
   });
   video.addEventListener('pause', function () { if (!player.hidden) { document.getElementById('toggle-play').textContent = 'Play'; showControls(); sendReport('Progress'); } });
   video.addEventListener('seeked', function () { if (!player.hidden) { lastPosition = video.currentTime; sendReport('Progress'); } });
@@ -777,7 +856,11 @@
     };
     playbackError(messages[video.error && video.error.code] || 'This browser could not play the video. Try Compatibility playback or a lower streaming quality.');
   });
-  player.addEventListener('mousemove', showControls);
+  player.addEventListener('mousemove', function (event) {
+    // Old TV pointers can emit stationary/jittering moves throughout playback.
+    if (pointerX !== null && Math.abs(event.clientX - pointerX) + Math.abs(event.clientY - pointerY) < 8) { return; }
+    pointerX = event.clientX; pointerY = event.clientY; showControls();
+  });
   player.addEventListener('click', function (event) { if (event.target === video) { showControls(); focus(document.getElementById('toggle-play')); } });
   // Best effort on tab close: beacon uses a query token because it cannot set an auth header.
   window.addEventListener('pagehide', function () {
@@ -828,7 +911,9 @@
         if (code === 37 || code === 39) { seek(code === 37 ? -30 : 30); }
         focus(document.getElementById('toggle-play')); return;
       }
-      if (panel.hidden && code === 13) { event.preventDefault(); togglePlay(); focus(document.getElementById('toggle-play')); return; }
+      if (panel.hidden && code === 13) { event.preventDefault(); showControls(); focus(document.getElementById('toggle-play')); return; }
+      if (!panel.hidden && code === 40) { event.preventDefault(); hideControls(); return; }
+      if (code === 70) { event.preventDefault(); document.getElementById('fullscreen').click(); return; }
       showControls();
     }
     if (code === 10009 || code === 461 || code === 27 || (code === 8 && !editing)) { event.preventDefault(); back(); return; }
