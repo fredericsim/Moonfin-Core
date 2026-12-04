@@ -285,10 +285,15 @@ void main() {
       await pumpWizard(tester);
       await toLastStep(tester);
 
-      // Down the themes, past the playback languages, onto the Moonbase row.
-      for (var i = 0; i < 5; i++) {
+      // The selected theme determines where focus starts, so navigate to the
+      // row itself rather than assuming a fixed number of theme options.
+      final moonbaseFocus = Focus.of(
+        tester.element(find.text('Add Moonbase to your server')),
+      );
+      for (var i = 0; i < 20 && !moonbaseFocus.hasPrimaryFocus; i++) {
         await press(tester, LogicalKeyboardKey.arrowDown);
       }
+      expect(moonbaseFocus.hasPrimaryFocus, isTrue);
       await press(tester, LogicalKeyboardKey.enter);
       expect(find.text('Moonbase'), findsOneWidget);
       expect(
