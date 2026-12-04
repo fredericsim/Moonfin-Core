@@ -83,8 +83,8 @@ function handler(req, res) {
     if (url.pathname === '/Users/Me') { json(res, user); return; }
     if (url.pathname === '/Users/viewer/Views') { json(res, { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies' }, { Id: 'shows', Name: 'Series', CollectionType: 'tvshows' }] }); return; }
     if (url.pathname === '/Users/viewer/Items/movie-1') { json(res, fixture.hostileTitle ? { ...movie, Name: '<img src=x onerror=alert(1)>', Overview: '<script>alert(1)</script>' } : fixture.noItemSources ? { ...movie, MediaSources: [] } : movie); return; }
-    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, series); return; }
-    if (url.pathname === '/Users/viewer/Items/season-1') { json(res, season); return; }
+    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, fixture.longCollections ? {...series, Name: series.Name + ' — The complete adventures across distant worlds'.repeat(8), Overview: 'A long series description. '.repeat(150), OfficialRating: 'TV-14'} : series); return; }
+    if (url.pathname === '/Users/viewer/Items/season-1') { json(res, fixture.longCollections ? {...season, Name: season.Name + ' — A new chapter across distant worlds'.repeat(8), Overview: 'A long season description. '.repeat(150)} : season); return; }
     if (url.pathname === '/Users/viewer/Items/episode-1') { json(res, episode); return; }
     if (url.pathname === '/Shows/series-1/Seasons') {
       // The real seasons endpoint always returns the whole list, ignoring paging.
@@ -1007,3 +1007,26 @@ test('legacy fullscreen error events retry native video fullscreen', async () =>
   await page.getByRole('button', {name: 'Stop', exact: true}).click();
   assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
 });
+
+for (const viewport of [{width: 960, height: 540}, {width: 1280, height: 648}]) {
+  test(`long series and season pages fit ${viewport.width}x${viewport.height}`, async () => {
+    fixture.longCollections = true; fixture.seasonCount = 30; fixture.episodeCount = 30;
+    await page.setViewportSize(viewport); await login();
+    await page.getByRole('button', {name: 'Recently added series', exact: true}).click();
+    await page.getByRole('button', {name: series.Name, exact: true}).click();
+    async function fits(label) {
+      await page.getByRole('button', {name: 'Next page', exact: true}).waitFor();
+      const size = await page.evaluate(() => ({width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight}));
+      assert.ok(size.scrollHeight <= size.height + 1 && size.scrollWidth <= size.width + 1, label + ': ' + JSON.stringify(size));
+      assert.equal(await page.locator('main .card').count(), 6);
+      if (viewport.width === 960) await page.screenshot({path: path.join(root, '.context/tv-compact-' + label + '-960.png')});
+    }
+    await fits('series');
+    await page.getByRole('button', {name: 'Next page', exact: true}).click();
+    await page.getByRole('button', {name: 'Season 7', exact: true}).waitFor(); await fits('series-page-2');
+    await page.getByRole('button', {name: 'Previous page', exact: true}).click();
+    await page.getByRole('button', {name: 'Season 1', exact: true}).click(); await fits('season');
+    await page.getByRole('button', {name: 'Next page', exact: true}).click();
+    await page.getByRole('button', {name: `${series.Name} · Episode 7`, exact: true}).waitFor(); await fits('season-page-2');
+  });
+}

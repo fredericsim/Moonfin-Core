@@ -48,6 +48,9 @@ returning from a title restores its shelf and page. Libraries, search, seasons a
 episodes use pages of six titles to avoid long vertical grids. Compact layouts
 are checked at 960×540, 1280×648 and 1920×1080. Long descriptions can be expanded,
 and ordinary scrolling remains available for unusually long text and errors.
+Series and season pages use a compact header with Back beside the title, a
+two-line title limit and no large artwork/description block above the cards.
+The full title remains in the heading's accessible text and tooltip.
 Title details include resume/start-over, audio/subtitle selection and quality.
 
 - Arrow keys move between visible controls; focused controls have a yellow outline.

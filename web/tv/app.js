@@ -431,11 +431,11 @@
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items/' + encodeURIComponent(id), { Fields: 'MediaSources,MediaStreams,Overview' }, null, function (error, item) {
       if (current !== generation) { return; } clear(main);
       main.className = 'screen-detail';
-      main.appendChild(button('Back', back));
+      var backButton = button('Back', back); main.appendChild(backButton);
       if (error || !item) { errorBox(main, error ? error.message : 'This title is unavailable.', function () { renderRoute(); }); focusMain(); return; }
       var details = el('div', 'row'), art = el('div', 'detail-art'); art.appendChild(poster(item)); details.appendChild(art);
       var copy = el('div', 'detail-copy'); copy.appendChild(el('p', 'eyebrow', item.Type === 'Episode' ? item.SeriesName || 'EPISODE' : item.Type || 'YOUR LIBRARY'));
-      copy.appendChild(el('h1', '', item.Name));
+      var title = el('h1', '', item.Name); title.title = item.Name; copy.appendChild(title);
       copy.appendChild(el('p', 'metadata', [item.ProductionYear, item.OfficialRating, item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(function (part) { return !!part; }).join('  ·  ')));
       var overview = el('p', 'overview', item.Overview || ''); copy.appendChild(overview);
       if ((item.Overview || '').length > 60) {
@@ -448,6 +448,7 @@
       details.appendChild(copy); main.appendChild(details);
       if (item.Type === 'Series' || item.Type === 'Season' || item.IsFolder) {
         main.className = 'screen-children';
+        details.className = 'row collection-heading'; details.insertBefore(backButton, art);
         var childContent = el('section'); childContent.appendChild(el('h2', '', item.Type === 'Series' ? 'Seasons' : 'Episodes')); main.appendChild(childContent);
         var path = item.Type === 'Series' ? '/Shows/' + encodeURIComponent(item.Id) + '/Seasons' : '/Shows/' + encodeURIComponent(item.SeriesId || item.Id) + '/Episodes';
         var page = route.page || 0;

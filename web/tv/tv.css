@@ -101,6 +101,10 @@ body.playing { overflow: hidden; }
 .screen-children .detail-copy { width: 100%; }
 .screen-children .detail-copy h1 { font-size: 28px; margin-bottom: 6px; }
 .screen-children .metadata { margin: 4px 0; }
+.collection-heading > button { display: inline-block; vertical-align: top; margin-right: 16px; padding: 6px 14px; font-size: 17px; }
+.collection-heading .detail-copy { width: calc(100% - 110px); }
+.collection-heading .detail-copy h1 { max-height: 2.4em; overflow: hidden; word-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.collection-heading .metadata { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .screen-children .row { margin-bottom: 6px; }
 .screen-children h2 { margin: 8px 0; }
 .screen-children .poster { height: calc(100vh - 430px); }
