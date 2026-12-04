@@ -815,9 +815,11 @@ test('discovery keeps multiple servers as choices and never sends login tokens t
   await page.route('**/packaged/config.json', route => route.fulfill({ json: {} }));
   const probes = [];
   await page.route('**/System/Info/Public', async route => {
-    const req = route.request(), host = new URL(req.url()).hostname;
+    const req = route.request(), endpoint = new URL(req.url()), host = endpoint.hostname;
     probes.push({ host, headers: req.headers() });
-    const valid = host === '192.168.50.30' || host === '192.168.50.31';
+    // Advertise only HTTP: duplicate HTTPS endpoints with the same server ID
+    // could otherwise win discovery and make the selected address nondeterministic.
+    const valid = endpoint.protocol === 'http:' && endpoint.port === '8096' && (host === '192.168.50.30' || host === '192.168.50.31');
     await route.fulfill({ status: valid ? 200 : 404, json: valid ? { Id: host, ServerName: 'Server ' + host, Version: '10.11.0' } : {} });
   });
   await page.goto(base + '/packaged/index.html');
