@@ -350,6 +350,19 @@ String? _highlightedOverlayRowLabel(WidgetTester tester) {
   return null;
 }
 
+// Preparation mixes real filesystem work with frame-driven continuations.
+// Keep both moving until it finishes, with a timeout for a stuck load.
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
+  final elapsed = Stopwatch()..start();
+  while (!ready() && elapsed.elapsed < const Duration(seconds: 10)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(ready(), isTrue, reason: 'Game preparation did not finish');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -665,16 +678,10 @@ void main() {
         // lets it actually progress between pumps that pick up the resulting
         // setState calls, and the explicit duration on pump() lets the
         // Cupertino-style route transition (macOS) finish too.
-        for (
-          var i = 0;
-          i < 60 && find.byType(Texture).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump(const Duration(milliseconds: 20));
-        }
+        await _pumpUntil(
+          tester,
+          () => find.byType(Texture).evaluate().isNotEmpty,
+        );
         expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
 
         // Reached a live-texture state through the real _prepare() flow
@@ -738,18 +745,11 @@ void main() {
           ),
         ),
       );
-      for (
-        var i = 0;
-        i < 60 &&
-            find.byType(Texture).evaluate().isEmpty &&
-            find.textContaining('PlayStation disc image').evaluate().isEmpty;
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty ||
+            find.textContaining('PlayStation disc image').evaluate().isNotEmpty,
+      );
     }
 
     testWidgets('a cue/bin zip unpacks every track and loads the .cue', (
@@ -843,12 +843,10 @@ void main() {
       // lets it actually progress between pumps that pick up the resulting
       // setState calls, and the explicit duration on pump() lets the
       // Cupertino-style route transition (macOS) finish too.
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
       expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
 
       // Reached a live-texture state through the real _prepare() flow
@@ -928,12 +926,10 @@ void main() {
 
       router.push('/game');
       await tester.pump();
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
       expect(find.byType(Texture), findsOneWidget);
 
       player.emitMenuPressed();
@@ -1004,12 +1000,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
         ),
       );
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
       expect(find.byType(Texture), findsOneWidget);
 
       player.emitMenuPressed();
@@ -1096,16 +1090,10 @@ void main() {
 
         router.push('/game');
         await tester.pump();
-        for (
-          var i = 0;
-          i < 60 && find.byType(Texture).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump(const Duration(milliseconds: 20));
-        }
+        await _pumpUntil(
+          tester,
+          () => find.byType(Texture).evaluate().isNotEmpty,
+        );
         expect(find.byType(Texture), findsOneWidget);
 
         player.emitMenuPressed();
@@ -1179,12 +1167,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
         ),
       );
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
 
       // The core-wide document is a fallback, not a merge: once this game has
       // its own settings, that is what it plays with.
@@ -1225,12 +1211,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
         ),
       );
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
       expect(find.byType(Texture), findsOneWidget);
 
       final pausesBefore = player.pauseCount;
@@ -1281,12 +1265,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
         ),
       );
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
 
       final savesBefore = gamesApi.saves.length;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -1510,12 +1492,10 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
         ),
       );
-      for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await _pumpUntil(
+        tester,
+        () => find.byType(Texture).evaluate().isNotEmpty,
+      );
       expect(find.byType(Texture), findsOneWidget);
 
       player.emitMenuPressed();
