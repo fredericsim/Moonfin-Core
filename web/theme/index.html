@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Moonfin Theme Editor</title>
-  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="icon" type="image/png" href="../favicon.png?v=red-f-1">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -36,6 +36,7 @@
   <button class="btn btn-s" onclick="clearDraft()">Clear</button>
   <input type="file" id="impFile" accept=".json" style="display:none" onchange="doImport(event)">
   <button class="btn btn-s" onclick="document.getElementById('impFile').click()">↑ Import JSON</button>
+  <button class="btn btn-s" onclick="loadPreset('red')">Red</button>
   <button class="btn btn-s" onclick="loadPreset('moonfin')">Moonfin</button>
   <button class="btn btn-s" onclick="loadPreset('neon')">Neon Pulse</button>
   <button class="btn btn-s" onclick="randomizeTheme()">Random</button>

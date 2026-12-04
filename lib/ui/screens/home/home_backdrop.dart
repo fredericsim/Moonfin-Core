@@ -94,7 +94,7 @@ class HomeBackdrop extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            backdrop,
+            Opacity(opacity: 0.32, child: backdrop),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: _fade(Alignment.centerLeft, Alignment.centerRight),

@@ -668,9 +668,7 @@ class _HomeShellState extends State<_HomeShell>
                         return HomeBackdrop(
                           url: url,
                           blurAmount: blurAmount,
-                          style: PlatformDetection.useMobileUi
-                              ? UserPreferences.homeBackdropFullScreen
-                              : backdropStyle,
+                          style: backdropStyle,
                         );
                       },
                     ),

@@ -1866,19 +1866,16 @@ Widget settingsHomePreview({bool focusCard = false}) {
   );
 }
 
-/// The backdrop Home draws. A phone only has the switch and always fills the
-/// screen, and a style the picker is trying shows before the switch follows it.
+/// The backdrop Home draws, including the localized default on phones. A style
+/// the picker is trying shows before the switch follows it.
 String settingsHomeBackdropStyle(BuildContext context) {
   final enabled = previewValue(context, UserPreferences.homeBackdropEnabled);
-  if (_phone) {
-    return enabled
-        ? UserPreferences.homeBackdropFullScreen
-        : UserPreferences.homeBackdropOff;
+  final scope = SettingsPreviewScope.maybeOf(context);
+  final trying = scope?.isTrying(UserPreferences.homeBackdropStyle.key) ?? false;
+  final tryingEnabled = scope?.isTrying(UserPreferences.homeBackdropEnabled.key) ?? false;
+  if (!trying && !tryingEnabled) {
+    return GetIt.instance<UserPreferences>().resolveHomeBackdropStyle();
   }
-  final trying =
-      SettingsPreviewScope.maybeOf(context)
-          ?.isTrying(UserPreferences.homeBackdropStyle.key) ??
-      false;
   return enabled || trying
       ? previewValue(context, UserPreferences.homeBackdropStyle)
       : UserPreferences.homeBackdropOff;

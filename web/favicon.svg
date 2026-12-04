@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="stem" x1="300" y1="512" x2="458" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b20710"/>
+      <stop offset="1" stop-color="#e50914"/>
+    </linearGradient>
+    <linearGradient id="top" x1="458" y1="176" x2="458" y2="322" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f6121d"/>
+      <stop offset="1" stop-color="#d50812"/>
+    </linearGradient>
+    <linearGradient id="arm" x1="458" y1="440" x2="686" y2="582" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f6121d"/>
+      <stop offset="1" stop-color="#e50914"/>
+    </linearGradient>
+  </defs>
+  <!-- Folded red ribbon: a tall stem, full top arm and shorter middle arm. -->
+  <path fill="url(#stem)" d="M300 176h158v637l-158 35z"/>
+  <path fill="#81040b" d="M458 440h228v142H458z"/>
+  <path fill="url(#arm)" d="M458 440h228v118H458z"/>
+  <path fill="#81040b" d="m300 176 158 146v96L300 272z" opacity=".45"/>
+  <path fill="url(#top)" d="M300 176h452v146H458z"/>
+</svg>

@@ -1851,8 +1851,9 @@ void main() {
             : tester.widget<HomeBackdrop>(backdrop).style;
       }
 
-      expect(drawn(), UserPreferences.homeBackdropFullScreen);
+      expect(drawn(), UserPreferences.homeBackdropCorner);
       for (final style in [
+        UserPreferences.homeBackdropFullScreen,
         UserPreferences.homeBackdropCorner,
         UserPreferences.homeBackdropTop,
       ]) {

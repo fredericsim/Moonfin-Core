@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/detail/modern/widgets/details_tab_bar.dart';
 import 'package:moonfin/ui/widgets/focus/locked_focus_row.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // A physical Left press moves the highlight physically left whatever the
 // locale, and an escape fires for the key whose edge focus is actually at.
 // LockedFocusRow is where that rule started and DetailsTabBar held a copy
 // that drifted, so those two are pinned here.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('LockedFocusRow', () {
     late List<int> indices;
     late int leftEdge;
@@ -107,15 +113,20 @@ void main() {
     late List<FocusNode> nodes;
     late int exits;
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PreferenceStore();
+      await store.init();
+      GetIt.instance.registerSingleton<UserPreferences>(UserPreferences(store));
       nodes = [for (var i = 0; i < 3; i++) FocusNode()];
       exits = 0;
     });
 
-    tearDown(() {
+    tearDown(() async {
       for (final n in nodes) {
         n.dispose();
       }
+      await GetIt.instance.reset();
     });
 
     Future<void> pump(WidgetTester tester, TextDirection direction) async {

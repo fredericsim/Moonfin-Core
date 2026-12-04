@@ -1465,12 +1465,17 @@ class UserPreferences extends ChangeNotifier {
 
   static final homeBackdropStyle = Preference(
     key: 'pref_home_backdrop_style',
-    defaultValue: homeBackdropFullScreen,
+    defaultValue: homeBackdropCorner,
   );
 
   /// How the home screen draws the backdrop, off when the switch is off.
   String resolveHomeBackdropStyle() {
     if (!get(homeBackdropEnabled)) return homeBackdropOff;
+    // Older installs only had the switch: preserve their full-screen choice.
+    if (!containsPreference(homeBackdropStyle) &&
+        containsPreference(homeBackdropEnabled)) {
+      return homeBackdropFullScreen;
+    }
     return switch (get(homeBackdropStyle)) {
       homeBackdropCorner => homeBackdropCorner,
       homeBackdropTop => homeBackdropTop,
@@ -1489,7 +1494,7 @@ class UserPreferences extends ChangeNotifier {
 
   static final detailsBackdropEnabled = Preference(
     key: 'pref_show_details_backdrop',
-    defaultValue: true,
+    defaultValue: false,
   );
 
   static final detailsBackdropSize = Preference(
@@ -1817,7 +1822,7 @@ class UserPreferences extends ChangeNotifier {
 
   static final focusColor = EnumPreference(
     key: 'focus_color',
-    defaultValue: AppTheme.white,
+    defaultValue: AppTheme.red,
     values: AppTheme.values,
   );
 
@@ -1867,9 +1872,7 @@ class UserPreferences extends ChangeNotifier {
 
   static final visualTheme = EnumPreference(
     key: 'app_theme_id',
-    defaultValue: PlatformDetection.isApple || PlatformDetection.isAppleTV
-        ? VisualThemeId.glass
-        : VisualThemeId.moonfin,
+    defaultValue: VisualThemeId.red,
     values: VisualThemeId.values,
   );
 

@@ -37,6 +37,7 @@ class AppThemeController extends ChangeNotifier {
       VisualThemeId.neonPulse => ThemeRegistry.neonPulseId,
       VisualThemeId.glass => ThemeRegistry.glassId,
       VisualThemeId.eightbitHero => ThemeRegistry.eightbitHeroId,
+      VisualThemeId.red => ThemeRegistry.redId,
     };
   }
 
@@ -46,6 +47,7 @@ class AppThemeController extends ChangeNotifier {
       ThemeRegistry.neonPulseId => VisualThemeId.neonPulse,
       ThemeRegistry.glassId => VisualThemeId.glass,
       ThemeRegistry.eightbitHeroId => VisualThemeId.eightbitHero,
+      ThemeRegistry.redId => VisualThemeId.red,
       _ => null,
     };
   }
@@ -56,6 +58,7 @@ class AppThemeController extends ChangeNotifier {
       VisualThemeId.neonPulse => AppTheme.neonPulseMagenta,
       VisualThemeId.glass => AppTheme.white,
       VisualThemeId.eightbitHero => AppTheme.eightBitGold,
+      VisualThemeId.red => AppTheme.red,
     };
   }
 
@@ -109,7 +112,10 @@ class AppThemeController extends ChangeNotifier {
   ) async {
     await prefs.set(UserPreferences.visualTheme, themeId);
     await prefs.set(UserPreferences.customThemeId, '');
-    await prefs.set(UserPreferences.focusColor, _defaultFocusColorForTheme(themeId));
+    await prefs.set(
+      UserPreferences.focusColor,
+      _defaultFocusColorForTheme(themeId),
+    );
     _apply(themeId, '', _activeOled);
   }
 
@@ -122,7 +128,7 @@ class AppThemeController extends ChangeNotifier {
       return;
     }
     if (!ThemeRegistry.availableThemes.containsKey(themeId)) {
-      await applyThemeSelection(prefs, VisualThemeId.moonfin);
+      await applyThemeSelection(prefs, UserPreferences.visualTheme.defaultValue);
       return;
     }
     await applyCustomTheme(prefs, themeId);
@@ -156,12 +162,12 @@ class AppThemeController extends ChangeNotifier {
     final prefTheme = prefs.get(UserPreferences.visualTheme);
     final customId = prefs.get(UserPreferences.customThemeId);
     final hasCustom =
-      customId.isNotEmpty &&
-      !ThemeRegistry.builtInIds.contains(customId) &&
-      ThemeRegistry.availableThemes.containsKey(customId);
+        customId.isNotEmpty &&
+        !ThemeRegistry.builtInIds.contains(customId) &&
+        ThemeRegistry.availableThemes.containsKey(customId);
     final initial = hasCustom
         ? ThemeRegistry.resolveById(customId)
-      : ThemeRegistry.resolveById(builtInThemeIdFor(prefTheme));
+        : ThemeRegistry.resolveById(builtInThemeIdFor(prefTheme));
     return AppThemeController(
       initial,
       prefTheme,

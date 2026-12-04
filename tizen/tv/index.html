@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="red">
+<head>
+  <base href="client/">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141414">
+  <meta name="referrer" content="no-referrer">
+  <title>Moonfin TV</title>
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
+  <link rel="icon" href="../favicon.png?v=red-f-1">
+  <link rel="stylesheet" href="tv.css?v=artwork-tint-1">
+  <link rel="stylesheet" href="../installed.css?v=artwork-tint-1">
+</head>
+<body>
+  <header id="header">
+    <a id="brand" class="brand" href="#home" aria-label="Home">Moonfin <span>TV</span></a>
+    <nav id="navigation" aria-label="Main navigation"></nav>
+    <span id="account"></span>
+  </header>
+  <main id="main" tabindex="-1"><div class="welcome"><p class="eyebrow">MADE FOR THE BIG SCREEN</p><h1>Your library. Your remote.</h1><p>Connecting to your server…</p></div></main>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <footer id="footer"><span>Arrow keys to move &nbsp; · &nbsp; OK to select &nbsp; · &nbsp; Back to return</span><button id="exit-app" type="button">Exit Moonfin</button></footer>
+  <section id="player" role="dialog" aria-modal="true" aria-label="Video player" hidden>
+    <object id="av-player" type="application/avplayer" hidden></object>
+    <video id="video" crossorigin="anonymous" playsinline webkit-playsinline preload="metadata"></video>
+    <div id="player-panel">
+      <p id="player-state" role="status" aria-live="polite"></p>
+      <h2 id="player-title"></h2>
+      <div class="timeline"><div id="timeline-progress"></div></div>
+      <p id="player-time">0:00</p>
+      <div class="actions" id="player-actions">
+        <button id="toggle-play" type="button">Pause</button>
+        <button id="seek-back" type="button">Back 30s</button>
+        <button id="seek-forward" type="button">Forward 30s</button>
+        <button id="fullscreen" type="button" hidden>Full screen</button>
+        <button id="hide-controls" type="button">Hide controls</button>
+        <button id="stop-playback" type="button">Stop</button>
+      </div>
+      <p class="muted">OK / Up: controls · Left / Right: seek · Down: hide controls · Back: stop</p>
+    </div>
+  </section>
+  <noscript><p class="welcome">JavaScript is needed to connect to your Jellyfin library.</p></noscript>
+  <script src="../platform.js"></script>
+  <script src="../avplay.js"></script>
+  <script src="core.js?v=artwork-tint-1"></script>
+  <script src="../discovery.js"></script>
+  <script src="../installed.js"></script>
+  <script src="app.js?v=artwork-tint-1"></script>
+</body>
+</html>

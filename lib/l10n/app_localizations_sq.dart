@@ -10,6 +10,13 @@ class AppLocalizationsSq extends AppLocalizations {
   AppLocalizationsSq([String locale = 'sq']) : super(locale);
 
   @override
+  String get themeRed => 'Red';
+
+  @override
+  String get themeRedSubtitle =>
+      'Near-black backgrounds, charcoal surfaces, and bold red accents.';
+
+  @override
   String get appTitle => 'Moonfin';
 
   @override

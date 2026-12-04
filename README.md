@@ -3,7 +3,7 @@
 
 ---
 <p align="center">
-  <img width="1920" height="1080" alt="moonfin_1920x1080" src="https://github.com/user-attachments/assets/b1d9c7d8-f113-457d-ab5c-1600bbd0600a" />
+  <img width="1920" height="1080" alt="Moonfin red F logo" src="assets/images/splash.png" />
 </p>
 
 

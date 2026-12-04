@@ -2,6 +2,7 @@ import 'oled_derivation.dart';
 import 'oled_tuning.dart';
 import 'theme_spec.dart';
 import 'themes/moonfin_theme_spec.dart';
+import 'themes/red_theme_spec.dart';
 import 'themes/neon_pulse_theme_spec.dart';
 import 'themes/glass_theme_spec.dart';
 import 'themes/eightbit_hero_theme_spec.dart';
@@ -10,6 +11,8 @@ class ThemeRegistry {
   const ThemeRegistry._();
 
   static const String moonfinId = 'moonfin';
+  static const String redId = 'red';
+  static const String defaultId = redId;
   static const String neonPulseId = 'neon_pulse';
   static const String glassId = 'glass';
   static const String eightbitHeroId = '8bit_hero';
@@ -17,6 +20,7 @@ class ThemeRegistry {
   /// IDs that are bundled with the app and cannot be removed.
   static const Set<String> builtInIds = {
     moonfinId,
+    redId,
     neonPulseId,
     glassId,
     eightbitHeroId,
@@ -24,6 +28,7 @@ class ThemeRegistry {
 
   static const Map<String, ThemeSpec> _builtIns = {
     moonfinId: moonfinThemeSpec,
+    redId: redThemeSpec,
     neonPulseId: neonPulseThemeSpec,
     glassId: glassThemeSpec,
     eightbitHeroId: eightbitHeroThemeSpec,
@@ -38,24 +43,24 @@ class ThemeRegistry {
   /// All themes (built-in + plugin-supplied + store-saved) keyed by id.
   /// Plugin/server themes take precedence over store themes on id clash.
   static Map<String, ThemeSpec> get availableThemes => {
-        ..._builtIns,
-        ..._store,
-        ..._custom,
-      };
+    ..._builtIns,
+    ..._store,
+    ..._custom,
+  };
 
   /// The theme the user picked, before OLED Mode is layered on.
-  static ThemeSpec _base = moonfinThemeSpec;
+  static ThemeSpec _base = redThemeSpec;
   static OledTuning _oled = OledTuning.off;
 
   /// [_base] with [_oled] applied. Memoized rather than derived per read:
   /// `AppColorScheme` proxies this getter on every colour lookup, so deriving
   /// lazily would allocate `Color`s in the paint path.
-  static ThemeSpec _active = moonfinThemeSpec;
+  static ThemeSpec _active = redThemeSpec;
 
   static ThemeSpec get active => _active;
 
   static void setActiveById(String id) {
-    _base = availableThemes[id] ?? moonfinThemeSpec;
+    _base = availableThemes[id] ?? redThemeSpec;
     _recompute();
   }
 
@@ -68,7 +73,7 @@ class ThemeRegistry {
   static void _recompute() => _active = applyOled(_base, _oled);
 
   static ThemeSpec resolveById(String id) {
-    return availableThemes[id] ?? moonfinThemeSpec;
+    return availableThemes[id] ?? redThemeSpec;
   }
 
   /// Register or replace a plugin-supplied theme. Built-in IDs are reserved
@@ -87,9 +92,11 @@ class ThemeRegistry {
   static void replaceCustomThemes(Iterable<ThemeSpec> specs) {
     _custom
       ..clear()
-      ..addEntries(specs
-          .where((s) => !builtInIds.contains(s.id))
-          .map((s) => MapEntry(s.id, s)));
+      ..addEntries(
+        specs
+            .where((s) => !builtInIds.contains(s.id))
+            .map((s) => MapEntry(s.id, s)),
+      );
   }
 
   static void removeCustom(String id) {

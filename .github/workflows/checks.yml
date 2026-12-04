@@ -72,6 +72,10 @@ jobs:
         if: matrix.suite == 'web'
         run: npm ci --prefix test/tv-browser --ignore-scripts
 
+      - name: Check unsigned Samsung TV package
+        if: matrix.suite == 'web'
+        run: python3 test/tizen-tv/build_test.py
+
       # Read from build.yml rather than kept here too, so a Flutter upgrade
       # there can't leave the tests on the old one.
       - name: Read the Flutter version build.yml uses
@@ -174,6 +178,7 @@ jobs:
           import glob
           import json
           import os
+          import re
           import secrets
           import xml.etree.ElementTree as ET
 
@@ -226,6 +231,23 @@ jobs:
                       label += ' (failed after it completed)'
                   failures.append(label)
                   details.append((label, '\n\n'.join(errors.get(test_id, ['No error was reported.']))))
+
+          # Node's browser suite reports TAP rather than Flutter JSON events.
+          # Count its results too, so an assertion failure is not reported as
+          # a crash with zero failed tests in the PR comment.
+          tap_path = '/tmp/test-results/tv-browser.tap'
+          if os.path.exists(tap_path):
+              for result in re.split(r'(?m)^(?=(?:not )?ok \d+ - )', open(tap_path).read()):
+                  match = re.match(r'(not )?ok \d+ - ([^\n]+)', result)
+                  if not match or re.search(r' # (?:SKIP|TODO)\b', match[2], re.I):
+                      continue
+                  if not match[1]:
+                      passed += 1
+                      continue
+                  failed += 1
+                  label = f'tv-browser: {match[2]}'
+                  failures.append(label)
+                  details.append((label, head(result, 45)))
 
           # Gradle writes its results under the repo root build directory.
           for path in sorted(glob.glob('build/*/test-results/*/TEST-*.xml')):
@@ -312,6 +334,7 @@ jobs:
           name: raw-test-output-${{ matrix.suite }}
           path: |
             /tmp/test-results/*.jsonl
+            /tmp/test-results/*.tap
             build/*/test-results/
           overwrite: true
           if-no-files-found: ignore

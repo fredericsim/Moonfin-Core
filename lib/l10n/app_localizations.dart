@@ -220,6 +220,18 @@ abstract class AppLocalizations {
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
   ];
 
+  /// Display name for the Red appearance theme
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get themeRed;
+
+  /// Preview description for the Red appearance theme
+  ///
+  /// In en, this message translates to:
+  /// **'Near-black backgrounds, charcoal surfaces, and bold red accents.'**
+  String get themeRedSubtitle;
+
   /// The application title
   ///
   /// In en, this message translates to:

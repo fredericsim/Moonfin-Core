@@ -16,7 +16,7 @@ void main() {
     expect(theme.textTheme.bodyMedium?.letterSpacing, 0.6);
   });
 
-  testWidgets('Grid button renders under Moonfin and Neon Pulse', (
+  testWidgets('Grid button renders under Moonfin, Neon Pulse and Red', (
     WidgetTester tester,
   ) async {
     Future<void> pumpForTheme(String themeId) async {
@@ -42,5 +42,6 @@ void main() {
 
     await pumpForTheme(ThemeRegistry.moonfinId);
     await pumpForTheme(ThemeRegistry.neonPulseId);
+    await pumpForTheme(ThemeRegistry.redId);
   });
 }

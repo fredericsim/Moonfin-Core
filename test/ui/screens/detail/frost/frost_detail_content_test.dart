@@ -368,6 +368,7 @@ void main() {
     final originalTier = GlassSettings.tier;
     addTearDown(() => GlassSettings.tier = originalTier);
     GlassSettings.tier = GlassTier.frost;
+    await prefs.set(UserPreferences.detailsBackdropEnabled, true);
     final vm = viewModel(
       'Movie',
       data: {

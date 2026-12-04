@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://github.com/fredericsim/Moonfin-Core/tizen-tv" version="0.2.4" viewmodes="maximized">
+  <tizen:application id="MnfTV2016x.MoonfinTV" package="MnfTV2016x" required_version="2.4"/>
+  <content src="index.html"/>
+  <name>Moonfin TV</name>
+  <description>Jellyfin movies, series, favorites and live TV, made for your remote.</description>
+  <icon src="icon.png"/>
+  <license>LICENSE</license>
+  <access origin="*" subdomains="true"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+  <tizen:profile name="tv-samsung"/>
+  <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+                 encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>
