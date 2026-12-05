@@ -639,6 +639,38 @@ for (const [client, open, native] of [['browser', openLogin, false], ['installed
     await page.getByRole('heading', { name: episode.Name, exact: true }).waitFor();
     assert.deepEqual(fixture.pageErrors || [], []);
   });
+  test(`TV episodes ${client}: audio resync preserves episode navigation, seeking, fullscreen and automatic continuation`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.episodes.push({ ...fixture.episodes[1], Id: 'episode-3', Name: 'The Journey Continues', IndexNumber: 2 });
+    await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    if (!native) { await mockFullscreen('standard'); await page.getByRole('button', { name: 'Full screen', exact: true }).click(); }
+    await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+    await page.locator('#next-episode').click(); assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.evaluate(native => {
+      if (native) { window.__avplay.time = 42000; window.__avplay.listener.oncurrentplaytime(42000); }
+      else document.getElementById('video').currentTime = 42;
+    }, native);
+    await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    const recovered = await waitStarts(3);
+    assert.equal(recovered.body.ItemId, 'episode-2'); assert.equal(recovered.body.PositionTicks, 420000000);
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled && !document.getElementById('next-episode').disabled);
+    assert.equal(fixture.requests.some(req => req.path.startsWith('/UserPlayedItems/')), false);
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 72) < 1, native);
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('heading', { name: 'Up next: S2 E2 · The Journey Continues', exact: true }).waitFor();
+    assert.equal(fixture.watched['episode-2'], true);
+    await page.clock.runFor(5100); await page.clock.resume();
+    const next = await waitStarts(4);
+    assert.equal(next.body.ItemId, 'episode-3'); assert.equal(next.body.PositionTicks, 0);
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled);
+    await page.locator('#previous-episode').click(); assert.equal((await waitStarts(5)).body.ItemId, 'episode-2');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
   for (const transition of ['next', 'previous', 'continuation']) {
     test(`TV episodes ${client}: delayed ${transition} details retain the stopped resume position`, async () => {
       if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
@@ -1133,6 +1165,7 @@ for (const native of [false, true]) {
     test(`Resync audio reopens ${native ? 'AVPlay' : 'HTML video'} at the same position and preserves ${paused ? 'pause' : 'play'} and track choices`, async () => {
       if (native) await mockAvplay();
       await login(true, native ? openPackagedLogin : openLogin); await detail();
+      await showPlaybackOptions();
       await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
       await page.getByLabel('Audio', { exact: true }).selectOption('3');
       await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
@@ -1146,6 +1179,7 @@ for (const native of [false, true]) {
       const report = await waitStarts(2);
       assert.ok(Math.abs(report.body.PositionTicks / 10000000 - 42) < 0.1);
       assert.equal(report.body.IsPaused, paused);
+      assert.equal(await page.getByRole('slider', { name: 'Playback position' }).getAttribute('aria-disabled'), 'false');
       assert.equal(report.body.AudioStreamIndex, 3); assert.equal(report.body.SubtitleStreamIndex, 2);
       const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
       assert.equal(negotiations.length, 2);
@@ -1163,6 +1197,22 @@ for (const native of [false, true]) {
       assert.deepEqual(fixture.pageErrors || [], []);
     });
   }
+  test(`paused audio resync at the beginning keeps the ${native ? 'AVPlay' : 'HTML video'} timeline seekable`, async () => {
+    if (native) await mockAvplay();
+    await login(true, native ? openPackagedLogin : openLogin); await detail();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.evaluate(native => {
+      if (native) { window.__avplay.time = 0; window.__avplay.listener.oncurrentplaytime(0); }
+      else document.getElementById('video').__time = 0;
+    }, native);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.IsPaused, true);
+    assert.equal(await page.getByRole('slider', { name: 'Playback position' }).getAttribute('aria-disabled'), 'false');
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 30) < 1, native);
+    await page.keyboard.press('Escape'); assert.deepEqual(fixture.pageErrors || [], []);
+  });
 }
 test('automatic playback recovery has a cooldown, a two-attempt budget, and leaves manual resync available', async () => {
   await page.clock.install(); await login(); await detail();

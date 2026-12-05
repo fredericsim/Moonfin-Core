@@ -1316,7 +1316,7 @@
     if (playbackStarted) { return; }
     strategyClock = new Date().getTime(); strategyPosition = media().currentTime;
     playbackStarted = true; sendReport(''); progressTimer = setInterval(function () { sendReport('Progress'); }, 10000);
-    document.getElementById('resync-audio').disabled = false; startHealthChecks();
+    document.getElementById('resync-audio').disabled = false; updateTimeline(); startHealthChecks();
   }
   function finishPausedRecovery() {
     if (!recoveryPaused || player.hidden || !playback || pendingSeek || media().seeking ||
