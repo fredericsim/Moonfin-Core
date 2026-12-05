@@ -9,6 +9,8 @@ This entry is specifically for TV browsers. The separate
 [installed Samsung TV app](samsung-tv-install.md) shares its API/browsing engine
 and adds native AVPlay, automatic server selection, favorites and Live TV.
 Those installed-only modules are not loaded by this browser page.
+Both clients use the same Red theme, left sidebar, focus styling and shared
+title-page stylesheet, while keeping the browser entry lightweight.
 
 ## Opening it
 
@@ -20,7 +22,7 @@ https://your-server/Moonfin/Web/tv/index.html
 
 The main web entry redirects recognizable TV user agents before loading Flutter.
 You can also open the normal entry with `?tv=1`. `?tv=0` opens the full app and
-remembers that choice for the browser session. The TV footer links to the full app.
+remembers that choice for the browser session. TV clients have no link out to the full web app.
 The dedicated TV URL always works without user-agent detection.
 
 The page reads `../config.json`, including `brandingName`, `defaultServerUrl` and
@@ -53,10 +55,31 @@ returning from a title restores its shelf and page. Libraries, search, seasons a
 episodes use pages of six titles to avoid long vertical grids. Compact layouts
 are checked at 960×540, 1280×648 and 1920×1080. Long descriptions can be expanded,
 and ordinary scrolling remains available for unusually long text and errors.
-Series and season pages use a compact header with Back beside the title, a
-two-line title limit and no large artwork/description block above the cards.
-The full title remains in the heading's accessible text and tooltip.
-Title details include resume/start-over, audio/subtitle selection and quality.
+Title pages follow Moonfin's app layout with artwork, a title/overview header,
+prominent resume/start-over actions and pill-shaped section tabs. Series pages
+offer Seasons and Episodes; season and episode pages include a season selector
+and a horizontal thumbnail gallery that scrolls as remote focus moves across it.
+Smaller TVs use a shorter header, clamped text and smaller thumbnails; full titles
+remain in accessible text and tooltips. **Playback options** expands the audio,
+subtitle, quality and automatic-next controls when needed.
+Series, season and episode details include **Choose episode**, which opens a
+season selector and pages of six episodes with watched markers. Episode details
+also link back to the series and forward to the following episode.
+
+Both this browser client and the installed Samsung app support next-episode
+playback. Finishing an episode reports its final position and saves it as watched
+in Jellyfin before offering the following episode, including across seasons.
+Home and series **Up next** then read the updated server progress. A five-second
+countdown starts the next episode automatically; **Stop** or Back cancels it.
+Progress reads bypass cached responses so Home cards and episode resume actions
+reflect the saved watched status, including on older TV browsers.
+Uncheck **Play next episode automatically** on an episode page to keep manual
+next-episode playback instead. This preference is saved on that TV. Playback
+keeps the selected quality and matches audio/subtitle languages when available,
+without reusing stream indexes from a different episode. A failed progress save
+or next-episode lookup offers a retry; stopping an unfinished episode does not
+mark it watched. The final episode finishes without looping back to the start.
+
 Home uses a small artwork tint near the top right, following the focused title and
 fading into the near-black background behind the rows.
 
@@ -69,6 +92,12 @@ fading into the near-black background behind the rows.
   screen. During playback they stop the movie first.
 - Media play/pause/stop/rewind/fast-forward keys are handled when the browser
   delivers them. When playback controls are hidden, left/right seek 30 seconds.
+- Up focuses the timeline; Left/Right seek 30 seconds per press (or repeat while
+  held). Down returns to the playback buttons. The focused timeline stays visible
+  and also supports pointer seeking. It is disabled for non-seekable/live media.
+- Previous/Next episode buttons are available in both TV players and episode
+  details. Boundaries are disabled; skipping an unfinished episode does not mark
+  it watched.
 - Playback controls hide after four seconds without input while playing. Repeated
   playback events and stationary TV-pointer jitter do not keep them open. OK/Up
   brings them back; OK on hidden controls does not pause the movie. Down or

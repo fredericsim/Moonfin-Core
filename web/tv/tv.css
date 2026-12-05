@@ -49,6 +49,12 @@ select[data-tv-editing="true"] { border-color: #e50914; background: #252525; }
 .card-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; margin-top: 10px; }
 .card-subtitle { display: block; color: #b3b3b3; font-size: 16px; }
 .progress { position: absolute; bottom: 0; left: 0; height: 5px; background: #e50914; }
+.watched-badge { position: absolute; right: 6px; top: 6px; padding: 3px 6px; background: #141414; color: #fff; font-size: 13px; border-radius: 3px; }
+.episode-picker .field { margin: 8px 0; }
+.episode-picker label { display: inline-block; margin-right: 12px; }
+.episode-picker select { width: 230px; padding: 7px; font-size: 17px; }
+.episode-picker .select-hint { display: inline-block; margin-left: 12px; font-size: 14px; }
+.episode-transition h3 { margin: 8px 0; }
 .detail-art { display: inline-block; width: 18%; max-width: 220px; vertical-align: top; margin-right: 3%; }
 .detail-copy { display: inline-block; width: 78%; vertical-align: top; }
 .detail-copy .overview { max-width: 1100px; }
@@ -107,7 +113,8 @@ body.playing { overflow: hidden; }
 .collection-heading .metadata { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .screen-children .row { margin-bottom: 6px; }
 .screen-children h2 { margin: 8px 0; }
-.screen-children .poster { height: calc(100vh - 430px); }
+.screen-children .poster { height: calc(100vh - 486px); }
+.screen-episodes .poster { height: calc(100vh - 500px); max-height: 250px; }
 .screen-search .poster { height: calc(100vh - 430px); }
 .screen-home .poster { height: calc(100vh - 410px); }
 .cards .poster img { width: auto; height: auto; max-width: 100%; max-height: 100%; right: 0; bottom: 0; margin: auto; }

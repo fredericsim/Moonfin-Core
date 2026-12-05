@@ -18,8 +18,12 @@ let host, browser, context, page, base, fixture, decoderVideo, packageTemp;
 const user = { Id: 'viewer', Name: 'Movie night' };
 const movie = { Id: 'movie-1', Name: 'The Last Observatory', Type: 'Movie', ProductionYear: 2026, OfficialRating: 'PG', RunTimeTicks: 1800000000, Overview: 'A quiet journey beyond the edge of the known sky.', ImageTags: { Primary: 'poster' }, UserData: { PlaybackPositionTicks: 120000000, PlayedPercentage: 20 }, MediaSources: [{ Id: 'source', MediaStreams: [{ Type: 'Audio', Index: 1, DisplayTitle: 'English · AAC stereo' }, { Type: 'Audio', Index: 3, DisplayTitle: 'French · AAC stereo' }, { Type: 'Subtitle', Index: 2, DisplayTitle: 'English · Subtitles' }] }] };
 const series = { Id: 'series-1', Name: 'The Long Way Home', Type: 'Series', ProductionYear: 2025, ImageTags: { Primary: 'series-poster' } };
-const season = { Id: 'season-1', SeriesId: series.Id, Name: 'Season 1', Type: 'Season', IsFolder: true };
-const episode = { ...movie, Id: 'episode-1', Name: 'A New Horizon', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name, ParentIndexNumber: 1, IndexNumber: 1 };
+const season = { Id: 'season-1', SeriesId: series.Id, Name: 'Season 1', Type: 'Season', IsFolder: true, IndexNumber: 1 };
+const episode = { ...movie, Id: 'episode-1', Name: 'A New Horizon', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name, SeasonId: season.Id, ParentIndexNumber: 1, IndexNumber: 1 };
+function fixtureEpisodes() {
+  const items = fixture.episodes || (fixture.episodeCount ? Array.from({ length: fixture.episodeCount }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}`, IndexNumber: i + 1 })) : [episode]);
+  return items.map(item => fixture.watched?.[item.Id] ? { ...item, UserData: { ...item.UserData, Played: true, PlaybackPositionTicks: 0, PlayedPercentage: 100 } } : item);
+}
 function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); }
 function handler(req, res) {
   if (fixture.allowCors) {
@@ -35,6 +39,9 @@ function handler(req, res) {
     let body = null;
     try { body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null; } catch {}
     fixture.requests.push({ path: url.pathname, method: req.method, query: Object.fromEntries(url.searchParams), body, auth: req.headers.authorization, origin: req.headers.origin });
+    if (fixture.cacheProgress && req.method === 'GET' && /^\/(Users\/viewer\/Items|Shows\/)/.test(url.pathname)) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+    }
     if (url.pathname === '/Moonfin/Web/config.json') { json(res, { brandingName: 'Sopolak', defaultServerUrl: fixture.serverBase || base }); return; }
     if (url.pathname === '/System/Info/Public') { json(res, { Id: 'fixture-server', ServerName: 'Fixture Jellyfin', Version: '10.11.0' }); return; }
     if (url.pathname === '/QuickConnect/Initiate') {
@@ -44,6 +51,10 @@ function handler(req, res) {
     if (url.pathname === '/Users/AuthenticateWithQuickConnect' || url.pathname === '/Users/AuthenticateByName') {
       if (fixture.loginFailed) { json(res, {}, 401); return; }
       json(res, { AccessToken: token, User: user }); return;
+    }
+    if (['/Moonfin/Web/vendor/hls/hls.min.js', '/packaged/vendor/hls/hls.min.js'].includes(url.pathname) && fixture.fakeHls) {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      setTimeout(() => res.end('window.Hls = function (config) { window.__fixtureHls = this; this.config = config; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.ErrorTypes = { NETWORK_ERROR: "networkError" }; Hls.ErrorDetails = { MANIFEST_LOAD_ERROR: "manifestLoadError" }; Hls.prototype.on = function (event, handler) { this.onError = handler; }; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'), fixture.hlsDelay || 0); return;
     }
     if (url.pathname.startsWith('/packaged/')) {
       if (url.pathname.endsWith('/$WEBAPIS/webapis/webapis.js')) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end('/* Samsung supplies this API on the TV. */'); return; }
@@ -55,10 +66,6 @@ function handler(req, res) {
       res.end(fs.readFileSync(file)); return;
     }
     if (url.pathname === '/Moonfin/Web/vendor/core-js/core-js-bundle.min.js' && fixture.failPolyfills) { json(res, {}, 404); return; }
-    if (url.pathname === '/Moonfin/Web/vendor/hls/hls.min.js' && fixture.fakeHls) {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' });
-      setTimeout(() => res.end('window.Hls = function (config) { window.__fixtureHls = this; this.config = config; }; Hls.isSupported = function () { return true; }; Hls.Events = { ERROR: "error" }; Hls.ErrorTypes = { NETWORK_ERROR: "networkError" }; Hls.ErrorDetails = { MANIFEST_LOAD_ERROR: "manifestLoadError" }; Hls.prototype.on = function (event, handler) { this.onError = handler; }; Hls.prototype.loadSource = function (url) { this.url = url; }; Hls.prototype.attachMedia = function (video) { video.src = this.url; video.load(); }; Hls.prototype.destroy = function () { window.__fixtureHlsDestroyed = true; };'), fixture.hlsDelay || 0); return;
-    }
     if (url.pathname.indexOf('/Moonfin/Web/') === 0) {
       const relative = url.pathname.substring('/Moonfin/Web/'.length) || 'index.html';
       if (relative === 'flutter_bootstrap.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end('window.__flutterFixtureLoaded = true;'); return; }
@@ -100,20 +107,44 @@ function handler(req, res) {
       fixture.isPlayed = req.method === 'POST';
       json(res, { Played: fixture.isPlayed, PlaybackPositionTicks: 0, PlayedPercentage: fixture.isPlayed ? 100 : 0 }); return;
     }
+    if (/^\/UserPlayedItems\/episode-/.test(url.pathname)) {
+      if (fixture.failWatched) { json(res, {}, 503); return; }
+      const id = url.pathname.split('/').at(-1);
+      setTimeout(() => {
+        (fixture.watched || (fixture.watched = {}))[id] = req.method === 'POST';
+        json(res, { Played: req.method === 'POST', PlaybackPositionTicks: 0 });
+      }, fixture.watchedDelay || 0); return;
+    }
     if (url.pathname === '/LiveTv/Channels') { json(res, { Items: [{ Id: 'channel-1', Name: 'News', Type: 'TvChannel', Number: '1', CurrentProgram: { Name: 'Morning headlines' } }], TotalRecordCount: 1 }); return; }
     if (url.pathname === '/LiveStreams/Close') { res.writeHead(204); res.end(); return; }
-    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, fixture.longCollections ? {...series, Name: series.Name + ' — The complete adventures across distant worlds'.repeat(8), Overview: 'A long series description. '.repeat(150), OfficialRating: 'TV-14'} : series); return; }
+    if (url.pathname === '/Users/viewer/Items/series-1') { json(res, fixture.longCollections ? {...series, Name: series.Name + ' — The complete adventures across distant worlds'.repeat(8), Overview: 'A long series description. '.repeat(150), OfficialRating: 'TV-14'} : fixture.heroArtwork ? { ...series, Overview: movie.Overview, BackdropImageTags: ['series-backdrop'] } : series); return; }
     if (url.pathname === '/Users/viewer/Items/season-1') { json(res, fixture.longCollections ? {...season, Name: season.Name + ' — A new chapter across distant worlds'.repeat(8), Overview: 'A long season description. '.repeat(150)} : season); return; }
-    if (url.pathname === '/Users/viewer/Items/episode-1') { json(res, episode); return; }
+    if (/^\/Users\/viewer\/Items\/episode-/.test(url.pathname)) {
+      const item = fixtureEpisodes().find(item => item.Id === url.pathname.split('/').at(-1));
+      if (item && fixture.holdEpisodeDetail === item.Id) {
+        const snapshot = JSON.parse(JSON.stringify(item));
+        fixture.episodeDetailResponse = () => json(res, snapshot); return;
+      }
+      json(res, item || {}, item ? 200 : 404); return;
+    }
     if (url.pathname === '/Shows/series-1/Seasons') {
       // The real seasons endpoint always returns the whole list, ignoring paging.
-      const items = fixture.seasonCount ? Array.from({ length: fixture.seasonCount }, (_, i) => ({ ...season, Id: `season-${i + 1}`, Name: `Season ${i + 1}` })) : [season];
+      const items = fixture.seasons || (fixture.seasonCount ? Array.from({ length: fixture.seasonCount }, (_, i) => ({ ...season, Id: `season-${i + 1}`, Name: `Season ${i + 1}`, IndexNumber: i + 1 })) : [season]);
       json(res, { Items: items, TotalRecordCount: items.length }); return;
     }
     if (url.pathname === '/Shows/series-1/Episodes') {
-      const all = fixture.episodeCount ? Array.from({ length: fixture.episodeCount }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}` })) : [episode];
+      let all = fixtureEpisodes();
+      if ((url.searchParams.has('StartItemId') || url.searchParams.has('AdjacentTo'))) {
+        if (fixture.failNextEpisode) { json(res, {}, 503); return; }
+        const index = all.findIndex(item => item.Id === (url.searchParams.get('AdjacentTo') || url.searchParams.get('StartItemId')));
+        all = url.searchParams.has('AdjacentTo') ? all.slice(Math.max(0, index - 1), index + 2) : all.slice(Math.max(0, index));
+      }
+      if (url.searchParams.get('SeasonId')) { all = all.filter(item => item.SeasonId === url.searchParams.get('SeasonId')); }
+      if (url.searchParams.get('IsMissing') === 'false') { all = all.filter(item => !item.IsMissing && !item.IsVirtualItem); }
       const start = Number(url.searchParams.get('StartIndex') || 0), limit = Number(url.searchParams.get('Limit') || all.length);
-      json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length }); return;
+      const respond = () => json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length });
+      if (fixture.holdNextEpisode && (url.searchParams.has('StartItemId') || url.searchParams.has('AdjacentTo'))) { fixture.nextEpisodeResponses = fixture.nextEpisodeResponses || []; fixture.nextEpisodeResponses.push(respond); }
+      else { respond(); } return;
     }
     if (/\/PlaybackInfo$/.test(url.pathname)) {
       if (req.method === 'GET') { json(res, { MediaSources: movie.MediaSources }); return; }
@@ -141,8 +172,12 @@ function handler(req, res) {
       const color = colors[Number(id.replace(/\D/g, '')) % colors.length || 0];
       res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="220" height="330"><rect width="220" height="330" fill="${color}"/><circle cx="160" cy="90" r="55" fill="#d2bfa0" opacity=".65"/><path d="M0 270L70 130 150 280 220 170V330H0" fill="#0c1828"/><text x="20" y="310" fill="#fff" font-family="sans-serif" font-size="13">A FILM FROM YOUR LIBRARY</text></svg>`); return;
     }
-    if (url.pathname === '/Users/viewer/Items/Resume') { json(res, { Items: [movie, episode], TotalRecordCount: 2 }); return; }
-    if (url.pathname === '/Shows/NextUp') { json(res, { Items: [episode], TotalRecordCount: 1 }); return; }
+    if (/\/Images\/Backdrop\/0$/.test(url.pathname)) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"><rect width="960" height="540" fill="#304e69"/><circle cx="740" cy="140" r="110" fill="#d2bfa0"/><path d="M0 540L260 160 480 450 720 220 960 540" fill="#0c1828"/></svg>'); return;
+    }
+    if (url.pathname === '/Users/viewer/Items/Resume') { const items = [movie, ...fixtureEpisodes().filter(item => !item.UserData?.Played).slice(0, 1)]; json(res, { Items: items, TotalRecordCount: items.length }); return; }
+    if (url.pathname === '/Shows/NextUp') { const next = fixtureEpisodes().find(item => !item.UserData?.Played); json(res, { Items: next ? [next] : [], TotalRecordCount: next ? 1 : 0 }); return; }
     if (url.pathname === '/Users/viewer/Items') {
       let items;
       if (url.searchParams.get('Filters') === 'IsFavorite') { items = fixture.isFavorite ? [movie] : []; }
@@ -258,6 +293,11 @@ async function login(remember = true, open = openLogin) {
   await page.locator('main .card').first().waitFor();
 }
 async function detail() { await page.locator('main .card').first().click(); await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor(); }
+async function showPlaybackOptions() {
+  const control = page.getByRole('button', { name: 'Playback options', exact: true });
+  await control.waitFor();
+  if (await control.getAttribute('aria-expanded') === 'false') await control.click();
+}
 async function waitRequest(pathname, method) { await page.waitForFunction(() => document.readyState === 'complete'); for (let i = 0; i < 100; i++) { const req = fixture.requests.find(item => item.path === pathname && (!method || item.method === method)); if (req) return req; await new Promise(resolve => setTimeout(resolve, 20)); } throw new Error('Expected request: ' + pathname); }
 async function waitStarts(count) {
   for (let i = 0; i < 100; i++) {
@@ -296,7 +336,7 @@ async function makeDecoderVideo() {
 }
 
 test('review: a closed dropdown lets the D-pad return to Play, with explicit choose/commit/cancel', async () => {
-  await login(); await detail(); const quality = page.getByLabel('Streaming quality', { exact: true });
+  await login(); await detail(); await showPlaybackOptions(); const quality = page.getByLabel('Streaming quality', { exact: true });
   await quality.focus(); await page.keyboard.press('ArrowUp');
   assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BUTTON');
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Play|Resume/);
@@ -309,8 +349,8 @@ test('review: a closed dropdown lets the D-pad return to Play, with explicit cho
   assert.equal(await page.getByRole('heading', { name: movie.Name, exact: true }).count(), 1);
 });
 test('review: selected audio and subtitles are scoped to the displayed media source', async () => {
-  await login(); await detail(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
-  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await login(); await detail(); await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+  await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   const request = await waitRequest('/Items/movie-1/PlaybackInfo', 'POST');
   assert.equal(request.body.MediaSourceId, 'source'); assert.equal(request.body.AudioStreamIndex, 3); assert.equal(request.body.SubtitleStreamIndex, 2);
@@ -352,7 +392,7 @@ test('review: Default audio keeps direct play for the primary track', async () =
   assert.equal(new URL(await page.locator('#video').evaluate(node => node.src)).pathname, '/Videos/movie-1/stream');
 });
 test('review: stopping at 42 seconds resumes at 42 and start-over still starts at zero', async () => {
-  await login(); await detail(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+  await login(); await detail(); await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
   await page.getByRole('button', { name: 'Forward 30s', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('video').currentTime === 42); await page.keyboard.press('Escape');
@@ -543,13 +583,514 @@ test('review: episodes keep server-side paging without slicing a second time', a
   assert.equal(await page.locator('main .card').count(), 4);
   assert.equal(fixture.requests.some(req => req.path.endsWith('/Episodes') && req.query.StartIndex === '6' && req.query.Limit === '6'), true);
 });
+function episodeChain() {
+  fixture.seasons = [season, { ...season, Id: 'season-2', Name: 'Season 2', IndexNumber: 2 }];
+  fixture.episodes = [episode, { ...episode, Id: 'episode-2', Name: 'Another Beginning', SeasonId: 'season-2', ParentIndexNumber: 2, IndexNumber: 1 }];
+}
+async function openEpisode(open) {
+  await login(true, open);
+  await page.getByRole('button', { name: 'Up next', exact: true }).click();
+  await page.getByRole('button', { name: `${series.Name} · ${fixture.episodes[0].Name}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor();
+}
+async function finishEpisodeFixture(native) {
+  await page.evaluate(native => {
+    if (native) { window.__avplay.time = 179000; window.__avplay.listener.onstreamcompleted(); }
+    else { const video = document.getElementById('video'); video.currentTime = 180; video.dispatchEvent(new Event('ended')); }
+  }, native);
+}
+async function changeEpisodeFixture(transition, native = false) {
+  if (transition === 'continuation') {
+    await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+  } else {
+    await page.waitForFunction(id => !document.getElementById(id).disabled, `${transition}-episode`);
+    await page.locator(`#${transition}-episode`).click();
+  }
+}
+for (const transition of ['next', 'previous', 'continuation']) {
+  test(`TV episodes browser: alternate HLS player survives ${transition}`, async () => {
+    fixture.fakeHls = true; episodeChain(); await openEpisode(openLogin); await showPlaybackOptions();
+    await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await rejectNativeHls();
+    await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click(); await waitStarts(2);
+    let starts = 2;
+    if (transition === 'previous') { await changeEpisodeFixture('next'); await waitStarts(++starts); }
+    await page.evaluate(() => { window.__previousHls = window.__fixtureHls; window.__fixtureHlsDestroyed = false; });
+    await changeEpisodeFixture(transition);
+    const destination = transition === 'previous' ? 'episode-1' : 'episode-2';
+    assert.equal((await waitStarts(++starts)).body.ItemId, destination);
+    assert.equal(await page.evaluate(() => window.__fixtureHls !== window.__previousHls), true);
+    assert.equal(await page.evaluate(() => window.__fixtureHlsDestroyed), true);
+    assert.match(new URL(await page.evaluate(() => window.__fixtureHls.url)).pathname, /\/master\.m3u8$/);
+    assert.equal(await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).count(), 0);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes installed: alternate HLS player survives ${transition}`, async () => {
+    await mockAvplay(); fixture.fakeHls = true; episodeChain();
+    fixture.episodes = fixture.episodes.map(item => ({ ...item, MediaSources: [{ Id: 'source', MediaStreams: [
+      { Type: 'Audio', Index: 1, Language: 'eng' }, { Type: 'Audio', Index: 3, Language: 'fra' }
+    ] }] }));
+    await openEpisode(openPackagedLogin); await showPlaybackOptions();
+    await page.getByLabel('Audio', { exact: true }).selectOption('3');
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.evaluate(() => window.__avplay.listener.onerror()); await waitStarts(2);
+    await page.evaluate(() => window.__avplay.listener.onerror()); await waitStarts(3);
+    assert.equal(await page.evaluate(() => !!window.__fixtureHls), true);
+    let starts = 3;
+    if (transition === 'previous') { await changeEpisodeFixture('next'); await waitStarts(++starts); }
+    await page.evaluate(() => { window.__previousHls = window.__fixtureHls; window.__nativeOpenCount = window.__avplay.opens.length; });
+    await changeEpisodeFixture(transition);
+    assert.equal((await waitStarts(++starts)).body.ItemId, transition === 'previous' ? 'episode-1' : 'episode-2');
+    assert.equal(await page.evaluate(() => window.__fixtureHls !== window.__previousHls), true);
+    assert.equal(await page.evaluate(() => window.__avplay.opens.length === window.__nativeOpenCount), true);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  for (const mode of ['video', 'video-old']) {
+    test(`TV episodes browser: ${mode} fullscreen survives ${transition}`, async () => {
+      episodeChain(); await openEpisode(openLogin);
+      await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+      let starts = 1;
+      if (transition === 'previous') { await changeEpisodeFixture('next'); await waitStarts(++starts); }
+      await mockFullscreen(mode); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+      await page.evaluate(() => {
+        const video = document.getElementById('video'), load = video.load;
+        video.load = function () { window.__fullscreenFixture.active = false; load.call(this); };
+      });
+      await changeEpisodeFixture(transition);
+      assert.equal((await waitStarts(++starts)).body.ItemId, transition === 'previous' ? 'episode-1' : 'episode-2');
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 0);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 1);
+      assert.deepEqual(fixture.pageErrors || [], []);
+    });
+  }
+}
+for (const cancel of [false, true]) {
+  test(`TV episode transition: ${cancel ? 'Stop' : 'fullscreen exit'} prevents a late legacy fullscreen restore`, async () => {
+    episodeChain(); await openEpisode(openLogin);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await mockFullscreen('video-old'); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+    fixture.holdPlayback = true; await changeEpisodeFixture('next');
+    await waitRequest('/Items/episode-2/PlaybackInfo', 'POST');
+    if (cancel) await page.keyboard.press('Escape');
+    else await page.getByRole('button', { name: 'Exit full screen', exact: true }).click();
+    fixture.holdPlayback = false; fixture.playbackResponse();
+    if (!cancel) await waitStarts(2);
+    await page.evaluate(() => document.getElementById('video').dispatchEvent(new Event('canplay')));
+    assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+    if (cancel) assert.equal(await page.locator('#player').isVisible(), false);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
+test('TV episode countdown honors an explicit legacy fullscreen exit', async () => {
+  episodeChain(); await openEpisode(openLogin);
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await mockFullscreen('video-old'); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+  await finishEpisodeFixture(false);
+  await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+  await page.keyboard.press('f');
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+  await page.getByRole('button', { name: 'Play next episode', exact: true }).click(); await waitStarts(2);
+  assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+});
+for (const [client, open, native] of [['browser', openLogin, false], ['installed', openPackagedLogin, true]]) {
+  test(`TV timeline ${client}: remote focus, repeated seeking, boundaries and return to buttons`, async () => {
+    if (native) await mockAvplay(); await login(true, open); await detail();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    const slider = page.getByRole('slider', { name: 'Playback position' });
+    await page.waitForFunction(() => document.getElementById('timeline').tabIndex === 0);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await slider.evaluate(node => node === document.activeElement), true);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 90) < 1, native);
+    assert.equal(await slider.getAttribute('aria-valuenow'), '90');
+    await page.clock.install(); await page.clock.runFor(5100);
+    assert.equal(await page.locator('#player-panel').isVisible(), true);
+    await page.clock.resume();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(native => (native ? __avplay.time : document.getElementById('video').currentTime) === 0, native);
+    for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => (native ? __avplay.time / 1000 : document.getElementById('video').currentTime) === 179, native);
+    await page.screenshot({ path: path.join(root, `.context/tv-timeline-${client}.png`) });
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('#toggle-play').evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Escape'); assert.equal(await page.locator('#player').isVisible(), false);
+  });
+  test(`TV episodes ${client}: player Previous/Next buttons skip without marking unfinished episodes watched`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.locator('#next-episode').waitFor(); await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+    assert.equal(await page.locator('#previous-episode').isDisabled(), true);
+    await page.locator('#next-episode').click(); assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled);
+    assert.equal(await page.locator('#next-episode').isDisabled(), true);
+    await page.locator('#player-panel').screenshot({ path: path.join(root, `.context/tv-episode-controls-${client}.png`) });
+    await page.locator('#previous-episode').click(); assert.equal((await waitStarts(3)).body.ItemId, 'episode-1');
+    assert.equal(fixture.requests.some(req => req.path.indexOf('/UserPlayedItems/') === 0), false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Next episode: S2 E1 · Another Beginning', exact: true }).click();
+    await page.getByRole('button', { name: `Previous episode: S1 E1 · ${episode.Name}`, exact: true }).click();
+    await page.getByRole('heading', { name: episode.Name, exact: true }).waitFor();
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: audio resync preserves episode navigation, seeking, fullscreen and automatic continuation`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.episodes.push({ ...fixture.episodes[1], Id: 'episode-3', Name: 'The Journey Continues', IndexNumber: 2 });
+    await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    if (!native) { await mockFullscreen('standard'); await page.getByRole('button', { name: 'Full screen', exact: true }).click(); }
+    await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+    await page.locator('#next-episode').click(); assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.evaluate(native => {
+      if (native) { window.__avplay.time = 42000; window.__avplay.listener.oncurrentplaytime(42000); }
+      else document.getElementById('video').currentTime = 42;
+    }, native);
+    await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    const recovered = await waitStarts(3);
+    assert.equal(recovered.body.ItemId, 'episode-2'); assert.equal(recovered.body.PositionTicks, 420000000);
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled && !document.getElementById('next-episode').disabled);
+    assert.equal(fixture.requests.some(req => req.path.startsWith('/UserPlayedItems/')), false);
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 72) < 1, native);
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('heading', { name: 'Up next: S2 E2 · The Journey Continues', exact: true }).waitFor();
+    assert.equal(fixture.watched['episode-2'], true);
+    await page.clock.runFor(5100); await page.clock.resume();
+    const next = await waitStarts(4);
+    assert.equal(next.body.ItemId, 'episode-3'); assert.equal(next.body.PositionTicks, 0);
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled);
+    await page.locator('#previous-episode').click(); assert.equal((await waitStarts(5)).body.ItemId, 'episode-2');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  for (const transition of ['next', 'previous', 'continuation']) {
+    test(`TV episodes ${client}: delayed ${transition} details retain stopped progress and playback choices`, async () => {
+      if (native) await mockAvplay(); episodeChain();
+      fixture.episodes = fixture.episodes.map((item, i) => ({ ...item, MediaSources: [{ Id: 'source', MediaStreams: [
+        { Type: 'Audio', Index: 1, Language: 'eng' }, { Type: 'Audio', Index: i ? 5 : 3, Language: 'fra' },
+        { Type: 'Subtitle', Index: i ? 8 : 2, Language: 'eng' }
+      ] }] }));
+      await openEpisode(open); await showPlaybackOptions();
+      await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+      await page.getByLabel('Audio', { exact: true }).selectOption('3');
+      await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+      if (!native) await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+      await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+      let starts = 1;
+      if (transition === 'previous') {
+        await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+        await page.locator('#next-episode').click(); await waitStarts(++starts);
+        await page.getByRole('heading', { name: 'Another Beginning', exact: true }).waitFor({ state: 'attached' });
+      }
+      const destination = transition === 'previous' ? 'episode-1' : 'episode-2';
+      fixture.holdEpisodeDetail = destination;
+      if (transition === 'continuation') {
+        await finishEpisodeFixture(native);
+        await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+      } else {
+        await page.waitForFunction(id => !document.getElementById(id).disabled, `${transition}-episode`);
+        await page.locator(`#${transition}-episode`).click();
+      }
+      assert.equal((await waitStarts(++starts)).body.ItemId, destination);
+      assert.equal(typeof fixture.episodeDetailResponse, 'function');
+      await page.evaluate(native => {
+        if (native) { window.__avplay.time = 42000; window.__avplay.listener.oncurrentplaytime(42000); }
+        else document.getElementById('video').currentTime = 42;
+      }, native);
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      assert.equal(await page.locator('main .play-actions').count(), 0, 'Details are still pending when playback stops');
+      fixture.holdEpisodeDetail = null; fixture.episodeDetailResponse();
+      await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).waitFor();
+      await showPlaybackOptions();
+      const audio = transition === 'previous' ? 3 : 5, subtitle = transition === 'previous' ? 2 : 8;
+      assert.equal(await page.getByLabel('Streaming quality', { exact: true }).inputValue(), '4000000');
+      assert.equal(await page.getByLabel('Audio', { exact: true }).inputValue(), String(audio));
+      assert.equal(await page.getByLabel('Subtitles', { exact: true }).inputValue(), String(subtitle));
+      if (!native) assert.equal(await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).isChecked(), true);
+      await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).click();
+      const resumed = await waitStarts(++starts);
+      assert.equal(resumed.body.ItemId, destination); assert.equal(resumed.body.PositionTicks, 420000000);
+      assert.equal(resumed.body.AudioStreamIndex, audio); assert.equal(resumed.body.SubtitleStreamIndex, subtitle);
+      const negotiation = fixture.requests.filter(req => req.path === `/Items/${destination}/PlaybackInfo` && req.method === 'POST').at(-1);
+      assert.equal(negotiation.body.MaxStreamingBitrate, 4000000);
+      const stopped = fixture.requests.find(req => req.path === '/Sessions/Playing/Stopped' && req.body.ItemId === destination && req.body.PositionTicks === 420000000);
+      assert.ok(stopped); assert.deepEqual(fixture.pageErrors || [], []);
+    });
+  }
+}
+for (const transition of ['next', 'previous', 'continuation']) {
+  test(`TV episodes installed: watched actions clear resume after ${transition}`, async () => {
+    await mockAvplay(); episodeChain(); await openEpisode(openPackagedLogin);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    let starts = 1;
+    if (transition === 'previous') {
+      await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+      await page.locator('#next-episode').click(); await waitStarts(++starts);
+    }
+    if (transition === 'continuation') {
+      await finishEpisodeFixture(true);
+      await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    } else {
+      await page.waitForFunction(id => !document.getElementById(id).disabled, `${transition}-episode`);
+      await page.locator(`#${transition}-episode`).click();
+    }
+    const destination = transition === 'previous' ? episode : fixture.episodes[1];
+    assert.equal((await waitStarts(++starts)).body.ItemId, destination.Id);
+    await page.getByRole('heading', { name: destination.Name, exact: true }).waitFor({ state: 'attached' });
+    for (const played of [true, false]) {
+      await page.evaluate(() => { window.__avplay.time = 42000; window.__avplay.listener.oncurrentplaytime(42000); });
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).waitFor();
+      await page.getByRole('button', { name: played ? 'Mark watched' : 'Mark unwatched', exact: true }).click();
+      await page.getByRole('button', { name: played ? 'Mark unwatched' : 'Mark watched', exact: true }).waitFor();
+      assert.equal(fixture.watched[destination.Id], played);
+      await page.getByRole('button', { name: 'Play', exact: true }).click();
+      const resumed = await waitStarts(++starts);
+      assert.equal(resumed.body.ItemId, destination.Id); assert.equal(resumed.body.PositionTicks, 0);
+    }
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
+test('TV timeline supports pointer seeking and skips non-seekable media', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await page.waitForFunction(() => document.getElementById('timeline').tabIndex === 0);
+  const box = await page.locator('#timeline').boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => Math.abs(document.getElementById('video').currentTime - 90) < 1);
+  await page.evaluate(() => { Object.defineProperty(document.getElementById('video'), 'duration', { configurable: true, value: Infinity }); document.getElementById('video').dispatchEvent(new Event('timeupdate')); });
+  assert.equal(await page.locator('#timeline').getAttribute('aria-disabled'), 'true');
+  assert.equal(await page.locator('#timeline').getAttribute('tabindex'), '-1');
+});
+for (const [client, open, native] of [['browser', openLogin, false], ['installed', openPackagedLogin, true]]) {
+  test(`TV episodes ${client}: choose episodes from series and episode details, with seasons, paging and watched markers`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.heroArtwork = true;
+    fixture.episodes = [...Array.from({ length: 7 }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}`, IndexNumber: i + 1 })),
+      { ...episode, Id: 'episode-8', Name: 'Season two premiere', SeasonId: 'season-2', ParentIndexNumber: 2, IndexNumber: 1 }];
+    fixture.watched = { 'episode-1': true };
+    await login(true, open);
+    await page.getByRole('button', { name: 'Recently added series', exact: true }).click();
+    await page.getByRole('button', { name: series.Name, exact: true }).click();
+    await page.getByRole('button', { name: 'Episodes', exact: true }).waitFor();
+    assert.equal(await page.locator('.detail-hero .detail-art').isVisible(), true);
+    await page.screenshot({ path: path.join(root, `.context/tv-series-${client}.png`) });
+    await page.getByRole('button', { name: 'Episodes', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Episode 1`, exact: true }).waitFor();
+    assert.equal(await page.locator('.episode-gallery .card').count(), 6);
+    assert.equal(await page.getByRole('button', { name: 'Episodes', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.screenshot({ path: path.join(root, `.context/tv-series-episodes-${client}.png`) });
+    await page.locator('.episode-gallery .card').first().focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('.episode-gallery .card').last().evaluate(node => node === document.activeElement), true);
+    assert.ok(await page.locator('.episode-gallery').evaluate(node => node.scrollLeft > 0));
+    assert.equal(await page.locator('.episode-gallery .card').last().locator('.card-subtitle').evaluate(node => getComputedStyle(node).color), 'rgb(64, 64, 64)');
+    await page.getByLabel('Season', { exact: true }).selectOption('season-2');
+    await page.getByRole('button', { name: `${series.Name} · Season two premiere`, exact: true }).waitFor();
+    await page.getByLabel('Season', { exact: true }).selectOption('');
+    await page.getByRole('button', { name: `${series.Name} · Episode 1`, exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+    await page.getByLabel('Season', { exact: true }).waitFor();
+    await page.getByRole('button', { name: `${series.Name} · Episode 1`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 6);
+    assert.equal(await page.locator('.watched-badge').textContent(), 'Watched');
+    await page.getByRole('button', { name: 'Next page', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Episode 7`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 2);
+    await page.getByLabel('Season', { exact: true }).focus();
+    await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: `${series.Name} · Season two premiere`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 1);
+    await page.locator('main .card').click();
+    await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor();
+    await page.getByLabel('Season', { exact: true }).waitFor();
+    await page.locator('.episode-gallery .card').first().waitFor();
+    assert.equal(await page.locator('.play-options').isVisible(), false);
+    await page.screenshot({ path: path.join(root, `.context/tv-episode-${client}.png`) });
+    await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+    await page.getByLabel('Season', { exact: true }).waitFor();
+    assert.equal(await page.getByLabel('Season', { exact: true }).inputValue(), 'season-2');
+    await page.getByRole('button', { name: `${series.Name} · Season two premiere`, exact: true }).click();
+    await page.getByRole('button', { name: 'View series', exact: true }).click();
+    await page.getByRole('heading', { name: series.Name, exact: true }).waitFor();
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: completion saves watched status, auto-plays across seasons and refreshes Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.episodes[0] = { ...episode, MediaSources: [{ Id: 'source', MediaStreams: [
+      { Type: 'Audio', Index: 1, Language: 'eng', DisplayTitle: 'English' }, { Type: 'Audio', Index: 3, Language: 'fra', DisplayTitle: 'French' },
+      { Type: 'Subtitle', Index: 2, Language: 'eng', DisplayTitle: 'English subtitles' }
+    ] }] };
+    fixture.episodes[1] = { ...fixture.episodes[1], MediaSources: [{ Id: 'source', MediaStreams: [
+      { Type: 'Audio', Index: 0, Language: 'eng', DisplayTitle: 'English' }, { Type: 'Audio', Index: 5, Language: 'fra', DisplayTitle: 'French' },
+      { Type: 'Subtitle', Index: 8, Language: 'eng', DisplayTitle: 'English subtitles' }
+    ] }] };
+    await openEpisode(open);
+    await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+    await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+    await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    if (!native) { await mockFullscreen('standard'); await page.getByRole('button', { name: 'Full screen', exact: true }).click(); }
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('heading', { name: 'Up next: S2 E1 · Another Beginning', exact: true }).waitFor();
+    assert.equal(fixture.watched['episode-1'], true);
+    const stopped = fixture.requests.find(req => req.path === '/Sessions/Playing/Stopped' && req.body.ItemId === 'episode-1');
+    assert.equal(stopped.body.PositionTicks, 1800000000);
+    await page.clock.runFor(5100); await page.clock.resume();
+    const next = await waitStarts(2);
+    assert.equal(next.body.ItemId, 'episode-2'); assert.equal(next.body.PositionTicks, 0);
+    const request = fixture.requests.find(req => req.path === '/Items/episode-2/PlaybackInfo' && req.method === 'POST');
+    assert.equal(request.body.MaxStreamingBitrate, 4000000);
+    assert.equal(request.body.AudioStreamIndex, 5); assert.equal(request.body.SubtitleStreamIndex, 8);
+    const stopIndex = fixture.requests.indexOf(stopped), watchedIndex = fixture.requests.findIndex(req => req.path === '/UserPlayedItems/episode-1');
+    assert.ok(stopIndex < watchedIndex && watchedIndex < fixture.requests.indexOf(request));
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).count(), 0);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: stopping the next-episode countdown prevents automatic playback`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.clock.runFor(6100);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.equal(fixture.watched['episode-1'], true);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing/Stopped').length, 1);
+    await page.clock.resume();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'View series', exact: true }).click();
+    await page.getByRole('button', { name: 'Next up: S2 E1 · Another Beginning', exact: true }).waitFor();
+  });
+  test(`TV episodes ${client}: automatic next can be disabled while keeping manual next available`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await showPlaybackOptions(); await page.getByLabel('Play next episode automatically').focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.getByLabel('Play next episode automatically').isChecked(), false);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+    await page.clock.runFor(6100);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    await page.clock.resume(); await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await showPlaybackOptions(); await page.getByLabel('Play next episode automatically').waitFor();
+    assert.equal(await page.getByLabel('Play next episode automatically').isChecked(), false);
+  });
+  test(`TV episodes ${client}: the series finale finishes without looping to an earlier episode`, async () => {
+    if (native) await mockAvplay(); fixture.episodes = [episode]; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByText('Finished playing. No more episodes.', { exact: true }).waitFor();
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.watched['episode-1'], true);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    assert.equal(await page.locator('main .row:not([hidden]) .card').count(), 0);
+  });
+  test(`TV episodes ${client}: a late next-episode response cannot restart playback after Back`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.holdNextEpisode = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await waitRequest('/UserPlayedItems/episode-1');
+    await page.keyboard.press('Escape');
+    fixture.nextEpisodeResponses.forEach(respond => respond());
+    await page.clock.runFor(6100);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: watched-status failures offer a retry before advancing`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.failWatched = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('alert').filter({ hasText: 'Could not save watched status.' }).waitFor();
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    fixture.failWatched = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+  });
+  test(`TV episodes ${client}: stopping an unfinished episode keeps it in Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await page.keyboard.press('Escape');
+    assert.equal(fixture.requests.some(req => req.path === '/UserPlayedItems/episode-1'), false);
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).waitFor();
+  });
+  test(`TV episodes ${client}: a failed next-episode lookup can be retried without losing completion`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.failNextEpisode = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('alert').filter({ hasText: 'Could not load the next episode.' }).waitFor();
+    assert.equal(fixture.watched['episode-1'], true);
+    fixture.failNextEpisode = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    assert.equal(fixture.requests.filter(req => req.path === '/UserPlayedItems/episode-1').length, 1);
+  });
+  test(`TV episodes ${client}: Next Up refreshes when a watched save finishes after returning Home`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.watchedDelay = 350; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native); await waitRequest('/UserPlayedItems/episode-1');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: cached watch progress cannot keep a finished episode in Continue watching or Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.cacheProgress = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('heading', { name: 'Another Beginning', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    for (const shelf of ['Continue watching', 'Up next']) {
+      await page.getByRole('button', { name: shelf, exact: true }).click();
+      await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).isVisible(), false);
+    }
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).click();
+    await page.getByRole('button', { name: 'Previous episode: S1 E1 · A New Horizon', exact: true }).click();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).count(), 0);
+  });
+}
+for (const [client, open] of [['browser', openLogin], ['installed', openPackagedLogin]]) {
+  for (const viewport of [{ width: 960, height: 540 }, { width: 1280, height: 648 }]) {
+    test(`TV episode picker ${client} fits ${viewport.width}x${viewport.height}`, async () => {
+      if (client === 'installed') await mockTizen();
+      fixture.episodeCount = 30; await page.setViewportSize(viewport); await login(true, open);
+      await page.getByRole('button', { name: 'Recently added series', exact: true }).click();
+      await page.getByRole('button', { name: series.Name, exact: true }).click();
+      await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+      await page.getByRole('button', { name: 'Next page', exact: true }).waitFor();
+      const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight }));
+      assert.ok(size.scrollHeight <= size.height + 1 && size.scrollWidth <= size.width + 1, JSON.stringify(size));
+      await page.screenshot({ path: path.join(root, `.context/tv-episodes-${client}-${viewport.width}.png`) });
+    });
+  }
+}
 test('review: cross-origin VTT subtitles load on the real video element', async () => {
   await context.close(); context = await browser.newContext(); context.setDefaultTimeout(8000); page = await context.newPage();
   const mediaHost = http.createServer(handler); await new Promise(resolve => mediaHost.listen(0, '127.0.0.1', resolve));
   try {
     fixture.allowCors = true; fixture.serverBase = `http://127.0.0.1:${mediaHost.address().port}`;
     await openLogin(); fixture.video = await makeDecoderVideo(); await login(); await detail();
-    await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+    await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
     await page.evaluate(() => { document.getElementById('video').loop = true; });
     await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
     await page.waitForFunction(() => { const track = document.querySelector('#video track'); return track && track.readyState === 2 && track.track.cues.length === 1; }, null, { timeout: 4000 });
@@ -676,7 +1217,7 @@ test('packaged launch tolerates unavailable native APIs and explains failed exit
 });
 test('leaving the installed app stops video and releases its transcode before suspension', async () => {
   await mockTizen(); await login(true, openPackagedLogin); await detail();
-  await page.getByLabel('Audio', { exact: true }).selectOption('1');
+  await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('1');
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
   await waitRequest('/Sessions/Playing');
   await page.evaluate(() => {
@@ -761,6 +1302,7 @@ test('Samsung AVPlay drives playback, resume, remote seek and stop without HTML 
   assert.equal(await page.evaluate(() => window.__avplay.playing), true);
   await page.getByRole('button', { name: 'Forward 30s', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('player-time').textContent.indexOf('0:42') === 0);
+  await page.waitForFunction(() => window.__avplay.time >= 42000);
   await samsungBack();
   assert.equal(Math.floor((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks / 10000000), 42);
   assert.equal(await page.evaluate(() => window.__avplay.closed), 1);
@@ -773,6 +1315,7 @@ for (const native of [false, true]) {
     test(`Resync audio reopens ${native ? 'AVPlay' : 'HTML video'} at the same position and preserves ${paused ? 'pause' : 'play'} and track choices`, async () => {
       if (native) await mockAvplay();
       await login(true, native ? openPackagedLogin : openLogin); await detail();
+      await showPlaybackOptions();
       await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
       await page.getByLabel('Audio', { exact: true }).selectOption('3');
       await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
@@ -786,6 +1329,7 @@ for (const native of [false, true]) {
       const report = await waitStarts(2);
       assert.ok(Math.abs(report.body.PositionTicks / 10000000 - 42) < 0.1);
       assert.equal(report.body.IsPaused, paused);
+      assert.equal(await page.getByRole('slider', { name: 'Playback position' }).getAttribute('aria-disabled'), 'false');
       assert.equal(report.body.AudioStreamIndex, 3); assert.equal(report.body.SubtitleStreamIndex, 2);
       const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
       assert.equal(negotiations.length, 2);
@@ -803,6 +1347,22 @@ for (const native of [false, true]) {
       assert.deepEqual(fixture.pageErrors || [], []);
     });
   }
+  test(`paused audio resync at the beginning keeps the ${native ? 'AVPlay' : 'HTML video'} timeline seekable`, async () => {
+    if (native) await mockAvplay();
+    await login(true, native ? openPackagedLogin : openLogin); await detail();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.evaluate(native => {
+      if (native) { window.__avplay.time = 0; window.__avplay.listener.oncurrentplaytime(0); }
+      else document.getElementById('video').__time = 0;
+    }, native);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.IsPaused, true);
+    assert.equal(await page.getByRole('slider', { name: 'Playback position' }).getAttribute('aria-disabled'), 'false');
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 30) < 1, native);
+    await page.keyboard.press('Escape'); assert.deepEqual(fixture.pageErrors || [], []);
+  });
 }
 test('automatic playback recovery has a cooldown, a two-attempt budget, and leaves manual resync available', async () => {
   await page.clock.install(); await login(); await detail();
@@ -922,8 +1482,8 @@ test('Resync audio remains usable without frame timing APIs and fits compact TV 
 });
 test('AVPlay failure automatically retries a converted stream with the same selected tracks', async () => {
   await mockAvplay({ failFirst: true }); await login(true, openPackagedLogin); await detail();
-  await page.getByLabel('Audio', { exact: true }).selectOption('3');
-  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+  await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
   const start = await waitRequest('/Sessions/Playing');
   const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
@@ -1088,9 +1648,9 @@ for (const played of [false, true]) {
   test('marking a resumable title ' + (played ? 'unwatched' : 'watched') + ' updates Play to start from zero', async () => {
     fixture.isPlayed = played;
     await mockTizen(); await login(true, openPackagedLogin); await detail();
-    await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
-    await page.getByLabel('Audio', { exact: true }).selectOption('3');
-    await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+    await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+    await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+    await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
     await page.getByRole('button', { name: played ? 'Mark unwatched' : 'Mark watched', exact: true }).click();
     await page.getByRole('button', { name: played ? 'Mark watched' : 'Mark unwatched', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Play', exact: true }).count(), 1);
@@ -1162,7 +1722,7 @@ test('installed-only navigation is absent from the TV browser frontend', async (
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
   }
   assert.equal(await page.evaluate(() => typeof window.MoonfinTVInstalled), 'undefined');
-  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 0);
 });
 test('TV browsers redirect before downloading Flutter, with an explicit full-app escape hatch', async () => {
   await context.setExtraHTTPHeaders({});
@@ -1171,7 +1731,8 @@ test('TV browsers redirect before downloading Flutter, with an explicit full-app
   await page.waitForURL('**/tv/index.html');
   await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor();
   assert.equal(fixture.requests.some(req => req.path.endsWith('flutter_bootstrap.js')), false);
-  await page.getByRole('link', { name: 'Open full Moonfin' }).click();
+  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 0);
+  await page.goto(base + '/Moonfin/Web/?tv=0');
   await page.waitForFunction(() => window.__flutterFixtureLoaded === true);
   assert.match(page.url(), /tv=0/);
 });
@@ -1223,12 +1784,14 @@ test('remote navigation moves focus out of inputs and follows card geometry', as
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), episode.Id);
 });
 test('resume, selected tracks, pause, seek, stop and transcode cleanup reach Jellyfin', async () => {
-  await login(); await detail(); await page.getByLabel('Audio', { exact: true }).selectOption('1');
+  await login(); await detail(); await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('1');
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
   const started = await waitRequest('/Sessions/Playing');
   assert.equal(started.body.PositionTicks, 120000000); assert.equal(started.body.AudioStreamIndex, 1);
   assert.equal(started.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Stop', exact: true }).focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'timeline');
+  await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-play');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('toggle-play').textContent === 'Play');
@@ -1266,8 +1829,8 @@ for (const [code, name, explanation] of [
 ]) {
   test(`native playback preserves ${name} diagnostics before unloading without exposing tokens`, async () => {
     await login(); await detail();
-    await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
-    await page.getByLabel('Streaming quality', { exact: true }).selectOption('2000000');
+    await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+    await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('2000000');
     await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
     await waitStarts(1);
     await page.evaluate(code => {
@@ -1326,7 +1889,7 @@ test('fatal hls.js errors show library identifiers and HTTP status without raw r
   fixture.fakeHls = true;
   await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/150 Safari/537.36' }));
   await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1);
   await page.evaluate(() => window.__fixtureHls.onError('error', {
@@ -1342,8 +1905,8 @@ test('fatal hls.js errors show library identifiers and HTTP status without raw r
 });
 test('native HLS, artwork and subtitles authenticate with legacy authorization disabled', async () => {
   await login(); await detail();
-  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1);
   // The legacy media shim doesn't fetch video. Exercise its actual assigned
@@ -1387,7 +1950,7 @@ test('Chromium loads HLS lazily instead of trusting a native-HLS claim', async (
   await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 Chrome/150 Safari/537.36' }));
   await login();
   assert.equal(fixture.requests.some(req => req.path.endsWith('/hls.min.js')), false);
-  await detail(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await detail(); await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitRequest('/Sessions/Playing');
   assert.equal(fixture.requests.some(req => req.path.endsWith('/hls.min.js')), true);
@@ -1397,9 +1960,9 @@ test('Chromium loads HLS lazily instead of trusting a native-HLS claim', async (
 });
 test('a native HLS failure offers an alternate player while preserving tracks, quality and resume', async () => {
   fixture.fakeHls = true; await login(); await detail();
-  await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
-  await page.getByLabel('Audio', { exact: true }).selectOption('3');
-  await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+  await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+  await showPlaybackOptions(); await page.getByLabel('Audio', { exact: true }).selectOption('3');
+  await showPlaybackOptions(); await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click();
   await waitStarts(1);
   assert.equal(fixture.requests.some(req => /hls\.min\.js|core-js-bundle/.test(req.path)), false);
@@ -1424,7 +1987,7 @@ test('a native HLS failure offers an alternate player while preserving tracks, q
 });
 test('the alternate player restores legacy built-ins before loading hls.js', async () => {
   fixture.fakeHls = true; await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1); await rejectNativeHls();
   await page.evaluate(() => {
@@ -1454,7 +2017,7 @@ for (const unavailable of ['missing MSE', 'unsupported AAC', 'throwing capabilit
       }
     }, unavailable);
     await login(); await detail();
-    await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+    await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
     await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
     await waitStarts(1); await rejectNativeHls();
     assert.equal(await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).count(), 0);
@@ -1469,7 +2032,7 @@ test('separate audio and video support enables the alternate player even if a co
     MediaSource.isTypeSupported = type => !type.includes(',') && supported(type);
   });
   fixture.fakeHls = true; await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1); await rejectNativeHls();
   await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
@@ -1477,7 +2040,7 @@ test('separate audio and video support enables the alternate player even if a co
 });
 test('stopping while the alternate player script loads ignores a late response', async () => {
   fixture.fakeHls = true; fixture.hlsDelay = 300; await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1); await rejectNativeHls();
   await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click();
@@ -1491,7 +2054,7 @@ test('stopping while the alternate player script loads ignores a late response',
 });
 test('a failed compatibility bundle shows an error and releases the pending transcode', async () => {
   fixture.failPolyfills = true; await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await waitStarts(1); await rejectNativeHls();
   await page.evaluate(() => { window.Promise = undefined; });
@@ -1522,7 +2085,7 @@ test('hls.js initializes with restored legacy built-ins and decodes real H.264 t
   fixture.hlsVideo = {init: video.subarray(0, offset), segment: video.subarray(offset)};
   fixture.masterStatus = 404;
   await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', { exact: true }).check();
   await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
   await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).waitFor();
   fixture.masterStatus = 0;
@@ -1575,10 +2138,10 @@ test('home is readable at 1080p and captures a fixture-only preview', async () =
 test('alternate playback hides controls despite repeated playing events and TV pointer jitter', async () => {
   fixture.fakeHls = true;
   await login(); await detail();
-  await page.getByLabel('Compatibility playback (convert video on the server)', {exact: true}).check();
+  await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', {exact: true}).check();
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
   await rejectNativeHls(); await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click(); await waitStarts(2);
-  await page.clock.install(); await page.keyboard.press('ArrowUp');
+  await page.clock.install(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowDown');
   await page.evaluate(() => document.getElementById('player').dispatchEvent(new MouseEvent('mousemove', {clientX: 100, clientY: 100})));
   for (let i = 0; i < 5; i++) {
     await page.clock.runFor(1000);
@@ -1625,7 +2188,7 @@ test('Watch full screen requests fullscreen during the remote click, before nego
     const player = document.getElementById('player'), enter = player.requestFullscreen;
     Object.defineProperty(player, 'requestFullscreen', {configurable: true, value: function () {window.__enteredWithGesture = navigator.userActivation.isActive; return enter.call(this);}});
   });
-  await page.getByRole('button', {name: 'Watch full screen', exact: true}).click();
+  await showPlaybackOptions(); await page.getByRole('button', {name: 'Watch full screen', exact: true}).click();
   assert.equal(await page.evaluate(() => window.__enteredWithGesture), true);
   assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
   await waitStarts(1); await page.keyboard.press('Escape');
@@ -1856,7 +2419,7 @@ test('a stable successful fallback is remembered for the same file and tracks ac
   assert.equal(negotiations.length, 3);
   assert.equal(negotiations[2].body.AllowVideoStreamCopy, false);
   await samsungBack();
-  await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+  await showPlaybackOptions(); await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
   await page.getByRole('button', { name: /^Resume at/ }).click(); await waitStarts(3);
   negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
   assert.equal(negotiations.at(-1).body.AllowVideoStreamCopy, true);
@@ -1966,8 +2529,15 @@ for (const [entry, open] of [['TV browser', openLogin], ['installed TV app', ope
   test(entry + ' defaults to Red with a near-black background', async () => {
     await mockTizen();
     await login(true, open);
+    await page.getByRole('button', { name: 'Movies', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(20, 20, 20)');
     assert.equal(await page.locator('.progress').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(229, 9, 20)');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'red');
+    assert.equal(await page.locator('#header').evaluate(node => getComputedStyle(node).position), 'fixed');
+    assert.equal(await page.locator('#header').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(11, 11, 11)');
+    assert.equal(await page.getByRole('button', { name: 'Home', exact: true }).getAttribute('aria-current'), 'page');
+    await page.getByRole('button', { name: 'Home', exact: true }).focus();
+    assert.deepEqual(await page.getByRole('button', { name: 'Home', exact: true }).evaluate(node => ({ foreground: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor })), { foreground: 'rgb(20, 20, 20)', background: 'rgb(255, 255, 255)' });
     if (open === openPackagedLogin) {
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'red');
       await page.getByRole('button', { name: 'Settings', exact: true }).click();

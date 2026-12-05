@@ -41,15 +41,6 @@
         html: !!options.htmlPlayer, alternate: !!options.alternateHls });
       A.writeStore(strategyStore, JSON.stringify(entries.slice(-24)));
     }
-    function markNavigation() {
-      var route = A.state().route;
-      var title = { home: 'Home', search: 'Search', favorites: 'Favorites', live: 'Live TV', settings: 'Settings' }[route.name] || route.title;
-      var nodes = document.querySelectorAll('#navigation button'), i;
-      for (i = 0; i < nodes.length; i++) {
-        if (nodes[i].textContent === title) { nodes[i].setAttribute('aria-current', 'page'); }
-        else { nodes[i].removeAttribute('aria-current'); }
-      }
-    }
     function current(version) { return A.state().generation === version; }
     function cancelScan() { if (scan) { scan(); scan = null; } }
     function defaults() {
@@ -108,7 +99,7 @@
     }
     function itemActions(container, item, onChange) {
       var version = A.state().generation, state = A.state();
-      var row = A.el('div', 'actions'), data = item.UserData || (item.UserData = {});
+      var row = A.el('div', 'actions item-actions'), data = item.UserData || (item.UserData = {});
       function toggle(label, key, path) {
         var control = A.button('', function () {
           var value = !data[key]; control.disabled = true;
@@ -148,7 +139,7 @@
       }));
       panel.appendChild(A.el('p', 'muted', 'Server: ' + A.state().server));
       panel.appendChild(A.button('Switch server', function () { cancelScan(); A.changeServer(); }));
-      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.4 · Installed TV app'));
+      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.8 · Installed TV app'));
       A.main.appendChild(panel); A.focusMain();
     }
     function renderLive(route) {
@@ -186,11 +177,9 @@
         [['Favorites', 'favorites'], ['Live TV', 'live'], ['Settings', 'settings']].forEach(function (entry) {
           nav.appendChild(A.button(entry[0], function () { A.navigate({ name: entry[1], page: 0 }); }));
         });
-        markNavigation();
       },
       renderRoute: function (route) {
         cancelScan();
-        markNavigation();
         if (route.name === 'settings') { renderSettings(); }
         else if (route.name === 'live') { renderLive(route); }
         else if (route.name === 'favorites') {

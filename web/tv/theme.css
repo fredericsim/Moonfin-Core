@@ -1,0 +1,172 @@
+/* Shared Moonfin TV appearance and layout. Keep legacy-TV CSS explicit. */
+html { background: #141414; color: #fff; }
+a { color: #00a4dc; }
+button, .button, input, select { background: #2a2a2a; color: #fff; border-color: #404040; }
+button.primary, .button.primary { background: #00a4dc; color: #fff; border-color: #00a4dc; }
+button:focus, a:focus, input:focus, select:focus { outline-color: #00a4dc; }
+button:focus { background: #fff; color: #00a4dc; }
+button:hover, .button:hover { border-color: #00a4dc; }
+#header { position: fixed; left: 0; top: 0; bottom: 0; width: 280px; padding: 30px 18px; background: #0b0b0b; border: 0; overflow-y: auto; }
+.brand { display: block; font-size: 30px; margin: 0 0 24px; padding: 8px; }
+.brand span { color: #00a4dc; border-color: #404040; }
+#navigation { display: block; max-width: none; white-space: normal; overflow-x: visible; }
+#navigation button { display: block; width: 100%; margin: 0 0 8px; padding: 12px 16px; text-align: left; border-color: transparent; background: transparent; }
+#navigation button:focus { background: #fff; color: #00a4dc; }
+#navigation button[aria-current="page"] { border-color: #00a4dc; }
+#account { display: block; margin: 24px 8px 0; color: #ccc; }
+#main { margin-left: 280px; padding: 40px 40px 50px; min-height: 85vh; }
+#footer { margin-left: 280px; padding: 20px 40px; color: #aaa; }
+#footer button { margin-left: 20px; }
+.eyebrow, .pair-code, #player-state { color: #00a4dc; }
+.muted, .metadata, .card-subtitle, .select-hint { color: #aaa; }
+.panel, .channel-card { background: #1f1f1f; border-color: #333; }
+.card:focus { background: #252525; }
+.poster { background: #252525; border-color: transparent; border-radius: 8px; }
+.progress, #timeline-progress { background: #00a4dc; }
+.notice { background: #252525; border-color: #00a4dc; }
+select[data-tv-editing="true"] { background: #3a3a3a; border-color: #00a4dc; }
+#player-panel { background: #141414; background: linear-gradient(transparent, rgba(20, 20, 20, .97) 25%); }
+/* ES5-era TVs cannot rely on CSS variables. Keep overrides explicit. */
+html[data-theme="red"] a,
+html[data-theme="red"] .brand span,
+html[data-theme="red"] .eyebrow,
+html[data-theme="red"] .pair-code,
+html[data-theme="red"] #player-state { color: #e50914; }
+html[data-theme="red"] button.primary,
+html[data-theme="red"] .button.primary,
+html[data-theme="red"] .progress,
+html[data-theme="red"] #timeline-progress { background: #e50914; border-color: #e50914; }
+html[data-theme="red"] button:focus,
+html[data-theme="red"] a:focus,
+html[data-theme="red"] input:focus,
+html[data-theme="red"] select:focus { outline-color: #e50914; }
+html[data-theme="red"] button:focus { background: #fff; color: #141414; }
+html[data-theme="red"] button:hover,
+html[data-theme="red"] .button:hover,
+html[data-theme="red"] #navigation button[aria-current="page"],
+html[data-theme="red"] .notice,
+html[data-theme="red"] select[data-tv-editing="true"] { border-color: #e50914; }
+
+
+/* The browser and installed app share the same TV chrome and title pages. */
+#main { padding: 24px 32px 16px; min-height: calc(100vh - 64px); }
+#footer { padding: 10px 32px; font-size: 15px; line-height: 22px; }
+#footer a, #footer button { padding: 6px 10px; margin: 0 0 0 14px; font-size: 15px; }
+.detail-hero { position: relative; padding: 16px 20px 18px; margin: 0 0 14px; border-radius: 14px; overflow: hidden; background: #1b1b1b; }
+.detail-hero > * { position: relative; z-index: 1; }
+.detail-hero > .detail-backdrop { position: absolute; z-index: 0; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
+.detail-backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: .4; }
+.detail-backdrop .ambient-side { background: linear-gradient(90deg, #141414, rgba(20, 20, 20, .2)); }
+.detail-hero .detail-back { margin: 0 0 12px; padding: 5px 12px; font-size: 15px; }
+.detail-hero-content { margin: 0; }
+.screen-media .detail-art { display: inline-block; width: 18%; max-width: 150px; margin: 0 3% 0 0; }
+.screen-media .detail-art .poster { padding: 0; width: 100%; height: 200px; min-height: 0; max-height: 200px; border: 0; border-radius: 8px; }
+.screen-media .detail-copy { display: inline-block; vertical-align: top; width: 78%; }
+.screen-media .detail-copy h1 { font-size: 34px; margin: 0 0 8px; line-height: 1.15; max-height: 2.3em; overflow: hidden; word-wrap: break-word; }
+.screen-media .detail-copy .eyebrow { display: block; margin: 0 0 5px; font-size: 12px; letter-spacing: 2px; }
+.screen-media .detail-copy .metadata { margin: 0 0 8px; font-size: 16px; }
+.screen-media .detail-copy .overview { display: block; font-size: 16px; line-height: 1.35; max-height: 2.7em; margin: 0 0 8px; }
+.screen-media .detail-copy .overview.expanded { max-height: none; }
+.screen-media .overview-toggle { display: inline-block; margin: 0 0 6px; padding: 3px 8px; font-size: 13px; }
+.screen-media .detail-copy .actions { margin-top: 6px; }
+.screen-media .detail-copy .actions button { font-size: 15px; padding: 7px 12px; margin-bottom: 4px; border-radius: 22px; }
+.screen-media .play-actions .primary { min-width: 140px; padding-left: 24px; padding-right: 24px; }
+.screen-media .item-actions { display: inline-block; }
+.screen-media .item-actions button { background: transparent; font-size: 13px; padding: 4px 10px; }
+.screen-media .episode-links .episode-next-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.screen-media .play-options { padding: 12px; background: #202020; border: 1px solid #404040; border-radius: 10px; }
+.screen-media .play-options .field { font-size: 15px; }
+.screen-media .play-options .check { font-size: 14px; margin: 6px 0; }
+.screen-media .play-options > button { font-size: 15px; margin-bottom: 10px; }
+.detail-tabs { display: inline-block; background: #262626; padding: 4px; border-radius: 24px; margin: 0 0 10px; }
+.detail-tabs button { border-color: transparent; border-radius: 20px; background: transparent; padding: 6px 16px; margin: 0 4px 0 0; font-size: 16px; }
+.detail-tabs button[aria-pressed="true"] { background: #e50914; color: #fff; }
+.episode-picker { margin-bottom: 8px; }
+.episode-picker .field { margin: 0; }
+.episode-picker .field label { display: inline-block; vertical-align: middle; margin: 0 12px 0 0; }
+.episode-picker .field select { display: inline-block; vertical-align: middle; margin: 0; width: 230px; }
+.episode-picker .select-hint { margin: 0 0 0 12px; font-size: 13px; }
+.episode-gallery { overflow-x: auto; white-space: nowrap; padding: 8px 6px; margin: 0 -6px; }
+.episode-gallery .card { width: 25%; min-width: 170px; white-space: normal; padding: 6px; }
+.episode-gallery .card .poster { width: 100%; max-width: none; padding-top: 56.25%; height: 0; min-height: 0; max-height: none; margin: 0; border-radius: 8px; }
+.episode-gallery .poster img { width: 100%; height: 100%; object-fit: cover; }
+.screen-media .media-browser .cards:not(.episode-gallery) .poster { height: calc(100vh - 450px); max-height: 200px; min-height: 80px; }
+.screen-episode .detail-art { width: 24%; max-width: 220px; }
+.screen-episode .detail-art .poster { height: 125px; max-height: 125px; }
+.screen-episode .detail-copy { width: 72%; }
+html[data-theme="moonfin"] .detail-tabs button[aria-pressed="true"] { background: #00a4dc; }
+
+
+
+
+
+html[data-theme="red"] #navigation button:focus { background: #fff; color: #141414; }
+html[data-theme="red"] .card:focus .card-subtitle { color: #404040; }
+.screen-media .item-actions { position: absolute; right: 0; top: -40px; margin: 0; }
+.screen-episode .play-actions, .screen-episode .episode-links { display: inline-block; vertical-align: top; }
+
+@media (max-width: 1280px) {
+  #header { width: 240px; padding: 24px 14px; }
+  #main, #footer { margin-left: 240px; padding-left: 30px; padding-right: 30px; }
+  .card { width: 16.66%; }
+  #main { padding-left: 24px; padding-right: 24px; }
+  #footer { padding-left: 24px; padding-right: 24px; }
+  .detail-hero { padding: 12px 14px; }
+  .screen-media .detail-copy h1 { font-size: 28px; }
+  .screen-media .detail-art { max-width: 120px; }
+  .screen-media .detail-art .poster { height: 170px; max-height: 170px; }
+  .screen-episode .detail-art .poster { height: 100px; max-height: 100px; }
+}
+@media (max-height: 680px) {
+  #main { padding-top: 16px; }
+  .brand { margin-bottom: 14px; }
+  #navigation button { padding-top: 9px; padding-bottom: 9px; margin-bottom: 5px; }
+  #account { margin-top: 14px; font-size: 15px; }
+  .detail-hero { margin-bottom: 10px; padding-top: 10px; padding-bottom: 10px; }
+  .detail-hero .detail-back { margin-bottom: 8px; }
+  .screen-media .detail-art { max-width: 95px; }
+  .screen-media .detail-art .poster { height: 135px; max-height: 135px; }
+  .screen-media .detail-copy .eyebrow { display: none; }
+  .screen-media .detail-copy h1 { font-size: 25px; margin-bottom: 5px; }
+  .screen-media .detail-copy .overview { font-size: 14px; max-height: 2.7em; margin-bottom: 4px; }
+  .screen-media .detail-copy .overview.expanded { max-height: none; }
+  .screen-media .detail-copy .metadata { font-size: 14px; margin-bottom: 5px; }
+  .screen-media .detail-copy .actions button { font-size: 13px; padding: 5px 9px; margin-right: 6px; }
+  .screen-episode .detail-art .poster { height: 75px; max-height: 75px; }
+  .episode-gallery .card { min-width: 145px; }
+  .detail-tabs { margin-bottom: 8px; }
+  .detail-tabs button { font-size: 14px; padding: 4px 12px; }
+  .episode-picker .field select { font-size: 15px; padding: 5px; }
+  .episode-picker .select-hint { display: none; }
+  #main { padding-top: 12px; padding-bottom: 12px; }
+  .screen-media .detail-art .poster { height: 110px; max-height: 110px; }
+  .screen-media .media-browser .cards:not(.episode-gallery) .poster { height: calc(100vh - 510px); max-height: 140px; min-height: 80px; }
+  .screen-media .detail-copy .detail-description.has-more .overview { display: inline-block; vertical-align: top; width: calc(100% - 155px); margin-bottom: 4px; }
+  .screen-media .detail-description.has-more .overview-toggle { vertical-align: top; margin-left: 8px; width: 140px; font-size: 12px; }
+  .screen-media .detail-copy .detail-description.expanded .overview { width: 100%; }
+  .detail-tabs { padding: 3px; }
+  .detail-tabs button { font-size: 13px; padding: 3px 11px; }
+  #main { padding-bottom: 8px; }
+  #footer { padding-top: 8px; padding-bottom: 8px; }
+}
+@media (max-height: 600px) {
+  .screen-media .detail-art { display: none; }
+  .screen-media .detail-copy, .screen-episode .detail-copy { width: 100%; }
+  .detail-hero .detail-back { margin-bottom: 5px; padding-top: 3px; padding-bottom: 3px; }
+  .screen-media .detail-copy h1 { max-height: 1.15em; white-space: nowrap; text-overflow: ellipsis; }
+  .screen-media .detail-copy .overview { max-height: 1.35em; }
+  .screen-media .detail-copy .overview.expanded { max-height: none; }
+  .episode-gallery .card { width: 20%; min-width: 130px; }
+  .screen-episode .episode-links .episode-next-link { display: none; }
+}
+/* Focusable timeline uses ordinary DOM controls on legacy TV engines. */
+.timeline { position: relative; height: 24px; padding: 9px 0; background: transparent; cursor: pointer; }
+.timeline-track { height: 6px; background: #404040; border-radius: 3px; }
+#timeline:focus { outline: 4px solid #e50914; outline-offset: 4px; border-radius: 6px; }
+#timeline-thumb { display: none; position: absolute; width: 18px; height: 18px; top: 3px; margin-left: -9px; border-radius: 50%; background: #fff; }
+#timeline:focus #timeline-thumb { display: block; }
+#timeline[aria-disabled="true"] { opacity: .5; cursor: default; }
+html[data-theme="moonfin"] #timeline:focus { outline-color: #00a4dc; }
+@media (max-height: 600px) {
+  .screen-episode .episode-links .episode-next-link { display: inline-block; max-width: 140px; }
+}
