@@ -39,6 +39,28 @@ retries with server conversion, then HTML video/hls.js if needed; there is no
 manual compatibility or alternate-player selection in the installed UI.
 Retries preserve the selected tracks, quality and playback position.
 
+Version 0.2.5 adds **Resync audio** to the playback controls. It closes and reopens
+the player at the current position, keeping quality, audio/subtitle selections,
+the working player strategy, and pause state. Live TV rejoins the live edge.
+Use this if sound falls behind the picture instead of exiting the video manually.
+Recovery keeps the fullscreen container visible. If reloading the source ends
+legacy video fullscreen, the app attempts to restore it when the stream is ready;
+Stop/Back or explicitly exiting fullscreen cancels that restoration.
+
+A lightweight watchdog checks playback once a second. A clock frozen for eight
+seconds while the native player reports ready (or HTML video has buffered data)
+can trigger the same restart. Where HTML video exposes frame timestamps, a
+discrepancy of at least 500 ms sustained for four seconds can also trigger it,
+after a five-second startup grace. Pauses, seeks, buffering, app suspension and
+the end of a title discard fault observations. Automatic recovery is limited to
+two restarts per viewing session, at least a minute apart; manual resync remains
+available. Stop/Back cancels recovery.
+
+AVPlay exposes one media clock, so this cannot automatically detect sound that
+is delayed while that clock keeps advancing. Browser frame timing also cannot
+measure soundbar/output latency or detect dialogue already misaligned in a file.
+The manual action covers faults that the watchdog cannot observe.
+
 Version 0.2.1 requests a four-second startup/resume buffer (Samsung's documented
 minimum) and a five-second native buffering timeout, rather than leaving the
 firmware's default ten-second buffer/twenty-second timeout in place. Unsupported
@@ -115,7 +137,7 @@ Probes never include saved login tokens and cancel when leaving the screen.
 ## Install or update with Apps2Samsung
 
 The initial package was successfully installed and launched on the UN55KS8500
-using Apps2Samsung's account-free Tizen certificate. Version 0.2.4 keeps the same
+using Apps2Samsung's account-free Tizen certificate. Version 0.2.5 keeps the same
 package ID, `MnfTV2016x.MoonfinTV`, and appears as **Moonfin TV**.
 
 1. Keep the Mac and TV on the same network. On an M4 Mac use Apps2Samsung's

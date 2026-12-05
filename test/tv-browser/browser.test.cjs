@@ -440,6 +440,90 @@ test('review: stopping playback leaves unrelated document fullscreen alone', asy
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   assert.equal(await page.evaluate(() => window.__unrelatedFullscreenExits), 0);
 });
+for (const mode of ['standard', 'video', 'video-old']) {
+  for (const automatic of [false, true]) {
+    test(`${automatic ? 'automatic' : 'manual'} audio resync preserves ${mode} fullscreen and Stop still exits`, async () => {
+      if (automatic) await page.clock.install();
+      await login(); await detail();
+      await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+      await mockFullscreen(mode); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+      await page.evaluate(mode => {
+        const player = document.getElementById('player'), video = document.getElementById('video');
+        new MutationObserver(changes => {
+          // Browsers leave fullscreen when its element is hidden, even if it
+          // is shown again in the same turn. A no-op exit alone is insufficient.
+          if (changes.some(change => change.oldValue !== null)) window.__fullscreenFixture.active = false;
+        }).observe(player, { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+        if (mode !== 'standard') {
+          const load = video.load;
+          video.load = function () {
+            // Some native WebKit players leave video fullscreen on a source reload.
+            window.__fullscreenFixture.active = false; load.call(this);
+          };
+        }
+        Object.defineProperty(video, 'buffered', { configurable: true, value: {
+          length: 1, start() { return 0; }, end() { return 180; }
+        } });
+      }, mode);
+      if (automatic) await page.clock.runFor(11000);
+      else await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+      const report = await waitStarts(2);
+      assert.equal(report.body.PositionTicks, 120000000);
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 0, 'Recovery must not explicitly exit fullscreen');
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+      assert.equal(await page.getByRole('button', { name: 'Exit full screen', exact: true }).count(), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 1);
+      assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+      assert.equal(await page.locator('#player').isVisible(), false);
+      assert.deepEqual(fixture.pageErrors || [], []);
+    });
+  }
+}
+for (const automatic of [false, true]) {
+  test(`${automatic ? 'automatic' : 'manual'} audio resync retains real browser fullscreen without another entry request`, async () => {
+    if (automatic) await page.clock.install();
+    await login(); await detail();
+    await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await page.evaluate(() => {
+      const player = document.getElementById('player'), enter = player.requestFullscreen;
+      window.__fullscreenRequests = 0;
+      player.requestFullscreen = function () { window.__fullscreenRequests++; return enter.call(this); };
+      Object.defineProperty(document.getElementById('video'), 'buffered', { configurable: true, value: {
+        length: 1, start() { return 0; }, end() { return 180; }
+      } });
+    });
+    await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+    await page.waitForFunction(() => document.fullscreenElement === document.getElementById('player'));
+    if (automatic) await page.clock.runFor(11000);
+    else await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    await waitStarts(2);
+    assert.equal(await page.evaluate(() => document.fullscreenElement === document.getElementById('player')), true);
+    assert.equal(await page.evaluate(() => window.__fullscreenRequests), 1, 'Automatic recovery must not need another user activation');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
+for (const cancel of [false, true]) {
+  test(`${cancel ? 'Back cancels recovery' : 'exiting fullscreen during recovery'} prevents a late legacy fullscreen restore`, async () => {
+    await login(); await detail();
+    await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await mockFullscreen('video-old'); await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+    fixture.holdPlayback = true;
+    await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+    while (!fixture.playbackResponse) await new Promise(resolve => setTimeout(resolve, 10));
+    if (cancel) await page.keyboard.press('Escape');
+    else await page.getByRole('button', { name: 'Exit full screen', exact: true }).click();
+    fixture.playbackResponse();
+    if (!cancel) await waitStarts(2);
+    await page.evaluate(() => document.getElementById('video').dispatchEvent(new Event('canplay')));
+    assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), false);
+    assert.equal(await page.evaluate(() => window.__fullscreenFixture.exits), 1);
+    assert.equal(await page.locator('#player').isVisible(), !cancel);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
 test('review: seasons are paged locally because Jellyfin returns every season', async () => {
   fixture.seasonCount = 10; await login(); await page.getByRole('button', { name: 'Recently added series', exact: true }).click(); await page.getByRole('button', { name: series.Name, exact: true }).click();
   await page.locator('main .card').first().waitFor(); assert.equal(await page.locator('main .card').count(), 6);
@@ -682,6 +766,158 @@ test('Samsung AVPlay drives playback, resume, remote seek and stop without HTML 
   assert.equal(await page.evaluate(() => window.__avplay.closed), 1);
   assert.equal(await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).count(), 1);
   assert.equal(fixture.requests.some(req => /hls\.min|core-js-bundle/.test(req.path)), false);
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+for (const native of [false, true]) {
+  for (const paused of [false, true]) {
+    test(`Resync audio reopens ${native ? 'AVPlay' : 'HTML video'} at the same position and preserves ${paused ? 'pause' : 'play'} and track choices`, async () => {
+      if (native) await mockAvplay();
+      await login(true, native ? openPackagedLogin : openLogin); await detail();
+      await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+      await page.getByLabel('Audio', { exact: true }).selectOption('3');
+      await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+      await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+      await page.evaluate(native => {
+        if (native) window.__avplay.listener.oncurrentplaytime(42000);
+        else document.getElementById('video').currentTime = 42;
+      }, native);
+      if (paused) await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+      const report = await waitStarts(2);
+      assert.ok(Math.abs(report.body.PositionTicks / 10000000 - 42) < 0.1);
+      assert.equal(report.body.IsPaused, paused);
+      assert.equal(report.body.AudioStreamIndex, 3); assert.equal(report.body.SubtitleStreamIndex, 2);
+      const negotiations = fixture.requests.filter(req => req.path.endsWith('/PlaybackInfo') && req.method === 'POST');
+      assert.equal(negotiations.length, 2);
+      assert.deepEqual(negotiations[1].body, negotiations[0].body, 'Quality, media source and playback strategy survive recovery');
+      if (native) {
+        assert.equal(await page.evaluate(() => window.__avplay.opens.length), 2);
+        assert.equal(await page.evaluate(() => window.__avplay.playing), !paused);
+      } else assert.equal(await page.locator('#video').evaluate(video => video.paused), paused);
+      assert.equal(await page.getByRole('button', { name: 'Resync audio', exact: true }).isEnabled(), true);
+      const stopped = await waitRequest('/Sessions/Playing/Stopped');
+      assert.equal(stopped.body.PositionTicks, 420000000);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play from beginning', 'Focus returns to the original playback button');
+      assert.deepEqual(fixture.pageErrors || [], []);
+    });
+  }
+}
+test('automatic playback recovery has a cooldown, a two-attempt budget, and leaves manual resync available', async () => {
+  await page.clock.install(); await login(); await detail();
+  await page.evaluate(() => Object.defineProperty(document.getElementById('video'), 'buffered', {
+    configurable: true, value: { length: 1, start() { return 0; }, end() { return 180; } }
+  }));
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await page.clock.runFor(11000); await waitStarts(2);
+  assert.equal((await waitStarts(2)).body.PositionTicks, 120000000);
+  await page.clock.runFor(40000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 2);
+  await page.clock.runFor(40000); await waitStarts(3);
+  await page.clock.runFor(120000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 3, 'Recovery cannot loop forever');
+  await page.keyboard.press('ArrowUp'); await page.getByRole('button', { name: 'Resync audio', exact: true }).click(); await waitStarts(4);
+  await page.keyboard.press('Escape'); await page.clock.runFor(120000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 4, 'Stopped playback stays stopped');
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('automatic recovery ignores paused, seeking and buffering playback', async () => {
+  await page.clock.install(); await login(); await detail();
+  await page.evaluate(() => Object.defineProperty(document.getElementById('video'), 'buffered', {
+    configurable: true, value: { length: 1, start() { return 0; }, end() { return 180; } }
+  }));
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click(); await page.clock.runFor(15000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.evaluate(() => Object.defineProperty(document.getElementById('video'), 'seeking', { configurable: true, value: true }));
+  await page.clock.runFor(15000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+  await page.evaluate(() => {
+    const video = document.getElementById('video'); Object.defineProperty(video, 'seeking', { configurable: true, value: false });
+    video.dispatchEvent(new Event('seeked')); video.dispatchEvent(new Event('waiting'));
+  });
+  await page.clock.runFor(15000);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+});
+test('an AVPlay clock frozen after startup is recovered at the last known position', async () => {
+  await mockAvplay(); await page.clock.install(); await login(true, openPackagedLogin); await detail();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await page.evaluate(() => window.__avplay.listener.oncurrentplaytime(42000));
+  await page.clock.runFor(11000);
+  const report = await waitStarts(2);
+  assert.ok(Math.abs(report.body.PositionTicks / 10000000 - 42) < 0.1);
+  assert.equal(await page.evaluate(() => window.__avplay.opens.length), 2);
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('observable persistent video frame drift triggers a resync while media time is advancing', async () => {
+  await page.clock.install(); await login(); await detail();
+  await page.evaluate(() => {
+    const video = document.getElementById('video');
+    video.requestVideoFrameCallback = callback => setTimeout(() => {
+      const now = performance.now(); callback(now, { expectedDisplayTime: now, mediaTime: video.currentTime - 0.8 });
+    }, 10);
+    video.cancelVideoFrameCallback = clearTimeout;
+    setInterval(() => { if (!video.paused) video.__time = (video.__time || 0) + 0.5; }, 500);
+  });
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await page.clock.runFor(11000); await waitStarts(2);
+  assert.ok((await waitStarts(2)).body.PositionTicks >= 90000000, 'Recovery resumes where the advancing stream was');
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('Back cancels a resync in a pending native seek and late callbacks cannot reopen it', async () => {
+  await mockAvplay({ holdSeek: true }); await login(true, openPackagedLogin); await detail();
+  await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await page.evaluate(() => window.__avplay.listener.oncurrentplaytime(42000));
+  await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+  await page.waitForFunction(() => !!window.__avplay.seekDone);
+  assert.equal(await page.getByRole('button', { name: 'Resync audio', exact: true }).isDisabled(), true);
+  await samsungBack(); await page.evaluate(() => window.__avplay.seekDone());
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(await page.evaluate(() => window.__avplay.playing), false);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('Resync audio on live TV releases the old stream and rejoins the live edge', async () => {
+  await mockAvplay(); await login(true, openPackagedLogin);
+  await page.getByRole('button', { name: 'Live TV', exact: true }).click();
+  await page.getByRole('button', { name: /News/ }).click(); await waitStarts(1);
+  await page.evaluate(() => window.__avplay.listener.oncurrentplaytime(42000));
+  await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+  assert.ok((await waitStarts(2)).body.PositionTicks < 1000000, 'The replacement live stream has its own timeline');
+  await waitRequest('/LiveStreams/Close');
+  assert.equal(fixture.requests.filter(req => req.path === '/LiveStreams/Close').length, 1);
+  await samsungBack();
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('Back cancels resync during negotiation and does not reopen playback', async () => {
+  await login(); await detail();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  fixture.holdPlayback = true;
+  await page.getByRole('button', { name: 'Resync audio', exact: true }).click();
+  await page.waitForFunction(() => document.getElementById('resync-audio').disabled);
+  while (!fixture.playbackResponse) await new Promise(resolve => setTimeout(resolve, 10));
+  await page.keyboard.press('Escape'); fixture.playbackResponse();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor();
+  assert.equal(await page.locator('#player').isVisible(), false);
+  assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+  assert.deepEqual(fixture.pageErrors || [], []);
+});
+test('Resync audio remains usable without frame timing APIs and fits compact TV controls', async () => {
+  await page.addInitScript(() => { HTMLVideoElement.prototype.requestVideoFrameCallback = undefined; HTMLVideoElement.prototype.cancelVideoFrameCallback = undefined; });
+  await login(); await detail();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+  for (const width of [960, 1280, 1920]) {
+    await page.setViewportSize({ width, height: Math.round(width * 9 / 16) });
+    const bounds = await page.locator('#player-actions button').evaluateAll(buttons => buttons.filter(button => !button.hidden).map(button => {
+      const box = button.getBoundingClientRect(); return { label: button.textContent, x: box.x, y: box.y, right: box.right, bottom: box.bottom };
+    }));
+    for (const box of bounds) assert.ok(box.x >= 0 && box.y >= 0 && box.right <= width && box.bottom <= Math.round(width * 9 / 16), JSON.stringify(box));
+  }
+  await page.getByRole('button', { name: 'Resync audio', exact: true }).focus();
+  await page.screenshot({ path: path.join(root, '.context/tv-audio-resync-controls.png') });
+  await page.getByRole('button', { name: 'Resync audio', exact: true }).click(); await waitStarts(2);
   assert.deepEqual(fixture.pageErrors || [], []);
 });
 test('AVPlay failure automatically retries a converted stream with the same selected tracks', async () => {

@@ -2,7 +2,7 @@
   "name": "moonfin-tv-browser-tests",
   "private": true,
   "scripts": {
-    "test": "node --test browser.test.cjs"
+    "test": "node --test *.test.cjs"
   },
   "devDependencies": {
     "acorn": "8.15.0",

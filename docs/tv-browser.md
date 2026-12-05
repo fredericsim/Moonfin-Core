@@ -120,6 +120,19 @@ Text VTT subtitles can be external tracks;
 other supported subtitle formats are negotiated for server burning. Selected
 tracks are requested before playback.
 
+**Resync audio** in the player controls reopens playback at the current position,
+preserving pause state, quality and track selections. Live TV rejoins the live
+edge. Recovery keeps document fullscreen active without another entry request,
+and attempts to restore native video fullscreen if a source reload drops it.
+Stop/Back and the fullscreen exit control cancel any pending restoration.
+A watchdog can also recover a clock stalled for eight seconds with buffered
+data, or a persistent discrepancy between frame timestamps and the media clock
+when the browser exposes those timestamps. It ignores pauses, seeks, buffering,
+suspension and playback near the end. Automatic recovery is limited to two
+attempts per viewing session and a one-minute cooldown. This does not measure
+actual sound output or guarantee detection of every lip-sync problem; the manual
+action remains available when timing information is insufficient.
+
 Track choices are pinned to the media source shown in title details. If those
 details omit sources, the client discovers one before playback negotiation. An
 explicit audio selection requests a server-remuxed/converted stream rather than
