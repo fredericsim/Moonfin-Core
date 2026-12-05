@@ -38,6 +38,7 @@
       run();
     }
     Object.defineProperty(control, 'currentTime', { get: function () { return seconds; }, set: seek });
+    Object.defineProperty(control, 'seeking', { get: function () { return seekPending; } });
     control.close = function () {
       ticket++; wantsPlay = false; ready = false; seekPending = false; nextSeek = null; awaitingClock = false;
       queuedOpen = null; needsClose = needsClose || opened;

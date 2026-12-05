@@ -19,8 +19,11 @@
   var playbackTransport = 'Not attached', playbackErrorBox = null;
   var strategyClock = 0, strategyPosition = 0, strategyRemembered = false;
   var cancelPlayerScript = null;
+  var health = C.playbackHealth(), healthTimer = null, frameCallback = null, frameSample = null, healthGeneration = 0;
+  var playbackBuffering = true, recoveryPaused = false, recoveryBudget = null;
   var pageSize = 6, homeShelf = 0, homePages = [], pointerX = null, pointerY = null;
   var fullscreenFailure = null;
+  var recoveryFullscreen = null;
   var fieldId = 0, selectEdit = null;
   var deviceId = readStore('moonfin.tv.device') || ('tv-' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).substring(2, 12));
   writeStore('moonfin.tv.device', deviceId);
@@ -637,14 +640,18 @@
       if (source.LiveStreamId) { request('POST', '/LiveStreams/Close', { LiveStreamId: source.LiveStreamId }, null, function () {}, false, target); }
     });
   }
-  function startPlayback(item, options) {
-    stopPlayback(false); var current = ++playGeneration;
+  function startPlayback(item, options, recovery) {
+    stopPlayback(false, false, recovery && recovery.fullscreen); var current = ++playGeneration;
+    recoveryFullscreen = recovery && recovery.fullscreen;
+    recoveryBudget = recovery ? recovery.budget : { attempts: 0, lastAt: null };
+    recoveryPaused = !!(recovery && recovery.paused); playbackBuffering = true;
     if (installed) { installed.preparePlayback(item, options, !!nativePlayer); }
     strategyClock = 0; strategyPosition = 0; strategyRemembered = false;
     clearTimeout(noticeTimer); notice.hidden = true;
     if (playbackErrorBox && playbackErrorBox.parentNode) { playbackErrorBox.parentNode.removeChild(playbackErrorBox); } playbackErrorBox = null;
     playbackTransport = 'Not attached';
-    lastPlayerFocus = document.activeElement; playerOptions = options; playbackItem = item; playbackStarted = false;
+    lastPlayerFocus = recovery ? recovery.returnFocus : document.activeElement; playerOptions = options; playbackItem = item; playbackStarted = false;
+    document.getElementById('resync-audio').disabled = true;
     pendingSeek = options.position; lastPosition = options.position;
     player.hidden = false; document.body.className = 'playing'; video.tabIndex = -1;
     pointerX = null; pointerY = null; updateFullscreenButton();
@@ -819,6 +826,7 @@
     }
   }
   function playVideo() {
+    if (recoveryPaused) { return; }
     var current = playGeneration;
     if (installed && !player.hidden && !playbackStarted) { watchStartup(current); }
     function failed(error) {
@@ -857,9 +865,13 @@
     // Native WebKit video fullscreen does not set a document fullscreen element.
     if (video.webkitDisplayingFullscreen) { exit(video, video.webkitExitFullscreen || video.webkitExitFullScreen); }
   }
-  function stopPlayback(returnFocus, completed) {
+  function stopPlayback(returnFocus, completed, preserveFullscreen) {
     if (platform && platform.setPlaybackActive) { platform.setPlaybackActive(false); }
     var wasOpen = !player.hidden;
+    var keepFullscreen = wasOpen && preserveFullscreen && isPlayerFullscreen();
+    recoveryFullscreen = null;
+    stopHealthChecks(); recoveryPaused = false;
+    document.getElementById('resync-audio').disabled = true;
     playGeneration++; fullscreenFailure = null; clearInterval(progressTimer); clearTimeout(controlsTimer); controlsTimer = null; clearTimeout(bufferingTimer);
     if (cancelPlayerScript) { cancelPlayerScript(); cancelPlayerScript = null; }
     if (playbackRequest) { playbackRequest.abort(); playbackRequest = null; }
@@ -881,16 +893,21 @@
     playbackStarted = false; playback = null; playbackItem = null;
     // Request exit before hiding the element or clearing src: old WebKit can
     // otherwise lose the fullscreen state while its fullscreen surface stays up.
-    if (wasOpen) { exitPlayerFullscreen(); }
-    player.hidden = true;
+    if (wasOpen && !keepFullscreen) { exitPlayerFullscreen(); }
+    // Keep the fullscreen element attached and visible throughout a recovery.
+    // Re-entering document fullscreen later can require a fresh user gesture.
+    player.hidden = !keepFullscreen;
     if (hls) { hls.destroy(); hls = null; }
     if (nativePlayer) { nativePlayer.close(); }
-    video.pause(); video.removeAttribute('src'); clear(video); if (wasOpen) { video.load(); }
-    pendingSeek = 0; lastPosition = 0; document.body.className = '';
-    if (returnFocus) { focus(lastPlayerFocus && lastPlayerFocus.getClientRects().length ? lastPlayerFocus : detailPlayback ? detailPlayback.button : main); }
+    video.pause();
+    if (!keepFullscreen) { video.removeAttribute('src'); }
+    clear(video); if (wasOpen && !keepFullscreen) { video.load(); }
+    pendingSeek = 0; lastPosition = 0; document.body.className = keepFullscreen ? 'playing' : '';
+    if (returnFocus && !keepFullscreen) { focus(lastPlayerFocus && lastPlayerFocus.getClientRects().length ? lastPlayerFocus : detailPlayback ? detailPlayback.button : main); }
   }
   function playbackError(message, extra, negotiationFailed) {
     var item = playbackItem, options = playerOptions, nativeStream = playbackTransport === 'Native HLS';
+    var recovery = { budget: recoveryBudget, paused: recoveryPaused, returnFocus: lastPlayerFocus, fullscreen: recoveryFullscreen };
     if (installed && session && item && options && !negotiationFailed) {
       installed.forgetStrategy(options);
       var retry = {}, key, retryMessage = '';
@@ -905,10 +922,10 @@
         retry.htmlPlayer = true; retry.alternateHls = mseHls();
       }
       if (retryMessage) {
-        stopPlayback(true); showNotice(retryMessage);
+        stopPlayback(true, false, recovery.fullscreen); showNotice(retryMessage);
         var retryGeneration = playGeneration, screenGeneration = generation;
         setTimeout(function () {
-          if (retryGeneration === playGeneration && screenGeneration === generation && session) { startPlayback(item, retry); }
+          if (retryGeneration === playGeneration && screenGeneration === generation && session) { startPlayback(item, retry, recovery); }
         }, 0);
         return;
       }
@@ -953,10 +970,92 @@
     try { media().currentTime = Math.max(0, Math.min(duration - 1, media().currentTime + delta)); showControls(); }
     catch (ignore) { showNotice('This browser could not seek in this stream.'); }
   }
+  function playbackClock() {
+    return window.performance && typeof window.performance.now === 'function' ? window.performance.now() : new Date().getTime();
+  }
+  function resetHealth() {
+    healthGeneration++; health.reset(); frameSample = null;
+    if (frameCallback !== null && typeof video.cancelVideoFrameCallback === 'function') { video.cancelVideoFrameCallback(frameCallback); }
+    frameCallback = null;
+  }
+  function stopHealthChecks() {
+    clearInterval(healthTimer); healthTimer = null; resetHealth();
+  }
+  function sampleVideoFrame(current) {
+    if (frameCallback !== null || media() !== video || typeof video.requestVideoFrameCallback !== 'function') { return; }
+    var observation = healthGeneration;
+    try {
+      frameCallback = video.requestVideoFrameCallback(function (now, metadata) {
+        if (current !== playGeneration || observation !== healthGeneration || player.hidden) { return; }
+        frameCallback = null;
+        // Account for a frame scheduled slightly ahead of this callback. The
+        // callback and expected display time share the performance clock.
+        var ahead = (metadata.expectedDisplayTime - now) / 1000;
+        frameSample = isFinite(ahead) && Math.abs(ahead) < 0.25 && typeof metadata.mediaTime === 'number' ? {
+          at: playbackClock(), drift: video.currentTime + ahead * (video.playbackRate || 1) - metadata.mediaTime
+        } : null;
+      });
+    } catch (ignore) { frameCallback = null; frameSample = null; }
+  }
+  function startHealthChecks() {
+    if (healthTimer !== null) { return; }
+    var current = playGeneration;
+    healthTimer = setInterval(function () {
+      if (current !== playGeneration || player.hidden) { return; }
+      var target = media(), now = playbackClock(), hasData = false, position = target.currentTime;
+      var busy = nativePlayer && nativePlayer.active && nativePlayer.isBusy();
+      var running = playbackStarted && !document.hidden && !target.paused && !target.error;
+      if (target === video) {
+        try {
+          for (var i = 0; i < video.buffered.length; i++) {
+            if (video.buffered.start(i) <= position && video.buffered.end(i) >= position + 2) { hasData = true; break; }
+          }
+        } catch (ignore) {}
+      } else { hasData = target.readyState >= 3 && !busy; }
+      var fault = health.sample({
+        now: now, position: position, duration: target.duration, playing: running,
+        buffering: playbackBuffering, seeking: !!target.seeking || !!pendingSeek || !!busy, hasData: hasData,
+        frameDrift: frameSample && now - frameSample.at <= 1500 ? frameSample.drift : null
+      });
+      if (fault) { resyncAudio(true); return; }
+      if (running && !playbackBuffering && !target.seeking && !busy && !pendingSeek) { sampleVideoFrame(current); }
+      else { frameSample = null; }
+    }, 1000);
+  }
+  function beginPlaybackReporting() {
+    if (playbackStarted) { return; }
+    strategyClock = new Date().getTime(); strategyPosition = media().currentTime;
+    playbackStarted = true; sendReport(''); progressTimer = setInterval(function () { sendReport('Progress'); }, 10000);
+    document.getElementById('resync-audio').disabled = false; startHealthChecks();
+  }
+  function finishPausedRecovery() {
+    if (!recoveryPaused || player.hidden || !playback || pendingSeek || media().seeking ||
+        (nativePlayer && nativePlayer.active && nativePlayer.isBusy())) { return; }
+    recoveryPaused = false; playbackBuffering = false; clearTimeout(bufferingTimer);
+    setPlayerState(''); document.getElementById('toggle-play').textContent = 'Play';
+    beginPlaybackReporting(); showControls();
+  }
+  function resyncAudio(automatic) {
+    if (!session || player.hidden || !playback || !playbackItem || !playbackStarted || pendingSeek || media().seeking ||
+        (nativePlayer && nativePlayer.active && nativePlayer.isBusy())) { return; }
+    var now = playbackClock(), budget = recoveryBudget;
+    if (automatic && (budget.attempts >= 2 || (budget.lastAt !== null && now - budget.lastAt < 60000))) { return; }
+    if (automatic) { budget.attempts++; }
+    budget.lastAt = now;
+    var item = playbackItem, options = {}, key, paused = media().paused, returnFocus = lastPlayerFocus;
+    for (key in playerOptions) { if (Object.prototype.hasOwnProperty.call(playerOptions, key)) { options[key] = playerOptions[key]; } }
+    options.position = options.live ? 0 : Math.max(0, isFinite(media().currentTime) ? media().currentTime : lastPosition);
+    // Reopen the same strategy and choices. This fully resets the TV decoder,
+    // just like exiting and starting again, without making the viewer navigate.
+    startPlayback(item, options, { budget: budget, paused: paused, returnFocus: returnFocus,
+      fullscreen: isPlayerFullscreen() ? { nativeVideo: !!video.webkitDisplayingFullscreen } : null });
+    showNotice(options.live ? 'Resyncing audio at the live edge…' : 'Resyncing audio at your current position…');
+  }
   function togglePlay() { if (media().paused) { playVideo(); } else { media().pause(); } showControls(); }
   document.getElementById('toggle-play').onclick = togglePlay;
   document.getElementById('seek-back').onclick = function () { seek(-30); };
   document.getElementById('seek-forward').onclick = function () { seek(30); };
+  document.getElementById('resync-audio').onclick = function () { resyncAudio(false); };
   document.getElementById('stop-playback').onclick = function () { stopPlayback(true); };
   document.getElementById('hide-controls').onclick = hideControls;
   function isPlayerFullscreen() {
@@ -967,11 +1066,21 @@
     var active = isPlayerFullscreen(); if (active) { fullscreenFailure = null; }
     document.getElementById('fullscreen').textContent = active ? 'Exit full screen' : 'Full screen';
   }
-  function enterPlayerFullscreen() {
+  function restoreRecoveryFullscreen() {
+    if (!recoveryFullscreen || player.hidden || !playback) { return; }
+    var previous = recoveryFullscreen; recoveryFullscreen = null;
+    // Native WebKit video fullscreen may end when its source is replaced.
+    // Restore it once the replacement is ready, preferring the same API.
+    if (!isPlayerFullscreen()) { enterPlayerFullscreen(previous.nativeVideo); }
+    else { updateFullscreenButton(); }
+  }
+  function enterPlayerFullscreen(preferVideo) {
     var attempts = [], index = 0, current = playGeneration;
     function add(receiver, name) { if (typeof receiver[name] === 'function') { attempts.push({ receiver: receiver, method: receiver[name] }); } }
+    var videoMethods = ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'];
+    if (preferVideo) { videoMethods.forEach(function (name) { add(video, name); }); }
     ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'].forEach(function (name) { add(player, name); });
-    ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'].forEach(function (name) { add(video, name); });
+    if (!preferVideo) { videoMethods.forEach(function (name) { add(video, name); }); }
     function attempt() {
       if (current !== playGeneration || player.hidden) { return; }
       if (index >= attempts.length) { fullscreenFailure = null; showNotice('Video fills the page. This browser cannot hide its toolbar; try Full screen again once playback starts.'); return; }
@@ -990,6 +1099,7 @@
     attempt();
   }
   document.getElementById('fullscreen').onclick = function () {
+    recoveryFullscreen = null;
     if (isPlayerFullscreen()) { exitPlayerFullscreen(); updateFullscreenButton(); }
     else { enterPlayerFullscreen(); }
   };
@@ -1005,24 +1115,25 @@
     try { media().currentTime = pendingSeek; if (Math.abs(media().currentTime - pendingSeek) < 2) { pendingSeek = 0; } } catch (ignore) {}
   }
   video.addEventListener('loadedmetadata', applyPendingSeek);
-  video.addEventListener('canplay', applyPendingSeek);
+  video.addEventListener('canplay', function () { applyPendingSeek(); restoreRecoveryFullscreen(); finishPausedRecovery(); });
   video.addEventListener('playing', function () {
     if (player.hidden || !playback) { return; } clearTimeout(bufferingTimer);
+    restoreRecoveryFullscreen();
     if (platform && platform.setPlaybackActive) { platform.setPlaybackActive(true); }
+    playbackBuffering = false;
     setPlayerState(''); document.getElementById('toggle-play').textContent = 'Pause';
-    if (!playbackStarted) {
-      strategyClock = new Date().getTime(); strategyPosition = media().currentTime;
-      playbackStarted = true; sendReport(''); progressTimer = setInterval(function () { sendReport('Progress'); }, 10000);
-    }
+    beginPlaybackReporting();
     scheduleControlsHide();
   });
   video.addEventListener('pause', function () {
+    resetHealth();
     if (platform && platform.setPlaybackActive) { platform.setPlaybackActive(false); }
     if (installed) { clearTimeout(bufferingTimer); }
     if (!player.hidden) { document.getElementById('toggle-play').textContent = 'Play'; showControls(); sendReport('Progress'); }
   });
-  video.addEventListener('seeked', function () { if (!player.hidden) { applyPendingSeek(); lastPosition = media().currentTime; sendReport('Progress'); } });
-  video.addEventListener('waiting', function () { if (!player.hidden) { setPlayerState('Buffering…'); } });
+  video.addEventListener('seeking', resetHealth);
+  video.addEventListener('seeked', function () { resetHealth(); if (!player.hidden) { applyPendingSeek(); lastPosition = media().currentTime; finishPausedRecovery(); sendReport('Progress'); } });
+  video.addEventListener('waiting', function () { resetHealth(); playbackBuffering = true; if (!player.hidden) { setPlayerState('Buffering…'); } });
   video.addEventListener('timeupdate', function () {
     if (player.hidden) { return; } lastPosition = media().currentTime || lastPosition;
     if (installed && playbackStarted && !strategyRemembered && new Date().getTime() - strategyClock >= 3000 && media().currentTime - strategyPosition >= 2) {

@@ -127,6 +127,45 @@
     var hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60, rest = seconds % 60;
     return (hours ? hours + ':' + (minutes < 10 ? '0' : '') : '') + minutes + ':' + (rest < 10 ? '0' : '') + rest;
   }
+  // Only observable playback faults count. A shared media clock cannot tell
+  // us whether a TV/soundbar is delaying sound after decoding it.
+  function playbackHealth() {
+    var lastAt = null, lastPosition = null, movedAt = 0, stableAt = 0;
+    var driftAt = null, driftSign = 0;
+    function reset() { lastAt = null; lastPosition = null; driftAt = null; driftSign = 0; }
+    function seed(now, position) {
+      lastAt = now; lastPosition = position; movedAt = now; stableAt = now; driftAt = null; driftSign = 0;
+    }
+    return {
+      reset: reset,
+      sample: function (sample) {
+        var now = sample.now, position = sample.position;
+        if (!isFinite(now) || !isFinite(position) || !sample.playing || sample.buffering || sample.seeking ||
+            (isFinite(sample.duration) && sample.duration > 0 && sample.duration - position < 2)) {
+          reset(); return null;
+        }
+        // Suspended JavaScript and seek jumps are not evidence of desync.
+        if (lastAt === null || now < lastAt || now - lastAt > 2500 ||
+            position < lastPosition - 0.1 || position - lastPosition > 2.5) {
+          seed(now, position); return null;
+        }
+        lastAt = now;
+        if (position > lastPosition + 0.04) { lastPosition = position; movedAt = now; }
+        if (now - stableAt < 5000) { return null; }
+        if (now - movedAt >= 8000 && sample.hasData) { reset(); return 'stalled-playback'; }
+        // Frame timestamps are on the media timeline. Require a consistent
+        // half-second discrepancy for four seconds, after the startup grace.
+        var drift = sample.frameDrift;
+        if (typeof drift !== 'number' || !isFinite(drift) || Math.abs(drift) < 0.5) {
+          driftAt = null; driftSign = 0; return null;
+        }
+        var sign = drift < 0 ? -1 : 1;
+        if (driftAt === null || sign !== driftSign) { driftAt = now; driftSign = sign; }
+        if (now - driftAt >= 4000) { reset(); return 'frame-clock-drift'; }
+        return null;
+      }
+    };
+  }
   // Score candidates in the requested direction, preferring aligned controls.
   function nextFocus(rect, candidates, direction) {
     var best = -1, bestScore = Infinity, cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
@@ -141,5 +180,5 @@
     }
     return best;
   }
-  return { normalizeServer: normalizeServer, origin: origin, query: query, apiUrl: apiUrl, mediaUrl: mediaUrl, deviceProfile: deviceProfile, playbackRequest: playbackRequest, playbackSource: playbackSource, report: report, formatTime: formatTime, nextFocus: nextFocus };
+  return { normalizeServer: normalizeServer, origin: origin, query: query, apiUrl: apiUrl, mediaUrl: mediaUrl, deviceProfile: deviceProfile, playbackRequest: playbackRequest, playbackSource: playbackSource, report: report, formatTime: formatTime, playbackHealth: playbackHealth, nextFocus: nextFocus };
 }));
