@@ -15,7 +15,7 @@
   var playback = null, playbackItem = null, playGeneration = 0, playbackRequest = null;
   var progressTimer = null, controlsTimer = null, noticeTimer = null, hls = null;
   var lastPlayerFocus = null, playbackStarted = false, pendingSeek = 0, lastPosition = 0;
-  var playerOptions = null, bufferingTimer = null, detailPlayback = null;
+  var playerOptions = null, bufferingTimer = null, detailPlayback = null, pendingDetail = null;
   var playbackTransport = 'Not attached', playbackErrorBox = null;
   var strategyClock = 0, strategyPosition = 0, strategyRemembered = false;
   var cancelPlayerScript = null;
@@ -40,7 +40,7 @@
     if (typeof text !== 'undefined') { node.appendChild(document.createTextNode(String(text))); }
     return node;
   }
-  function clear(node) { if (node === main) { finishSelectEdit(false); detailPlayback = null; main.className = ''; } while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function clear(node) { if (node === main) { finishSelectEdit(false); detailPlayback = null; pendingDetail = null; main.className = ''; } while (node.firstChild) { node.removeChild(node.firstChild); } }
   function button(text, action, className) {
     var node = el('button', className || '', text); node.type = 'button'; node.onclick = action; return node;
   }
@@ -543,11 +543,20 @@
   }
   function renderDetail(id) {
     var current = generation, status = el('p', 'muted', 'Loading title…'); main.appendChild(status);
+    var loading = { id: id, progress: null }; pendingDetail = loading;
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items/' + encodeURIComponent(id), { Fields: 'MediaSources,MediaStreams,Overview' }, null, function (error, item) {
       if (current !== generation) { return; } clear(main);
       main.className = 'screen-detail screen-media' + (item && item.Type === 'Episode' ? ' screen-episode' : '');
       var backButton = button('Back', back, 'detail-back');
       if (error || !item) { main.appendChild(backButton); errorBox(main, error ? error.message : 'This title is unavailable.', function () { renderRoute(); }); focusMain(); return; }
+      // Episode switching starts playback before this response arrives. A stop
+      // in the meantime is newer than the server snapshot being rendered.
+      if (loading.progress && item.Id === loading.id) {
+        item.UserData = item.UserData || {};
+        ['PlaybackPositionTicks', 'PlayedPercentage', 'Played'].forEach(function (key) {
+          if (typeof loading.progress[key] !== 'undefined') { item.UserData[key] = loading.progress[key]; }
+        });
+      }
       var hero = el('section', 'detail-hero'); main.appendChild(hero);
       detailBackdrop(hero, item); hero.appendChild(backButton);
       var details = el('div', 'row detail-hero-content'), art = el('div', 'detail-art'); art.appendChild(poster(item)); details.appendChild(art);
@@ -1164,6 +1173,10 @@
       else if (playbackItem.RunTimeTicks) { userData.PlayedPercentage = Math.min(100, userData.PlaybackPositionTicks / playbackItem.RunTimeTicks * 100); }
       playbackItem.UserData = userData;
       if (playerOptions) { playerOptions.position = position; }
+      if (pendingDetail && pendingDetail.id === playbackItem.Id) {
+        pendingDetail.progress = { PlaybackPositionTicks: userData.PlaybackPositionTicks,
+          PlayedPercentage: userData.PlayedPercentage, Played: userData.Played };
+      }
       if (detailPlayback && detailPlayback.item.Id === playbackItem.Id) { detailPlayback.item.UserData = userData; detailPlayback.refresh(); }
     }
     if (playback && playback.playSessionId && session) { request('DELETE', '/Videos/ActiveEncodings', { deviceId: deviceId, playSessionId: playback.playSessionId }, null, function () {}); }

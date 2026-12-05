@@ -121,6 +121,10 @@ function handler(req, res) {
     if (url.pathname === '/Users/viewer/Items/season-1') { json(res, fixture.longCollections ? {...season, Name: season.Name + ' — A new chapter across distant worlds'.repeat(8), Overview: 'A long season description. '.repeat(150)} : season); return; }
     if (/^\/Users\/viewer\/Items\/episode-/.test(url.pathname)) {
       const item = fixtureEpisodes().find(item => item.Id === url.pathname.split('/').at(-1));
+      if (item && fixture.holdEpisodeDetail === item.Id) {
+        const snapshot = JSON.parse(JSON.stringify(item));
+        fixture.episodeDetailResponse = () => json(res, snapshot); return;
+      }
       json(res, item || {}, item ? 200 : 404); return;
     }
     if (url.pathname === '/Shows/series-1/Seasons') {
@@ -635,6 +639,41 @@ for (const [client, open, native] of [['browser', openLogin, false], ['installed
     await page.getByRole('heading', { name: episode.Name, exact: true }).waitFor();
     assert.deepEqual(fixture.pageErrors || [], []);
   });
+  for (const transition of ['next', 'previous', 'continuation']) {
+    test(`TV episodes ${client}: delayed ${transition} details retain the stopped resume position`, async () => {
+      if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+      await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+      let starts = 1;
+      if (transition === 'previous') {
+        await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+        await page.locator('#next-episode').click(); await waitStarts(++starts);
+        await page.getByRole('heading', { name: 'Another Beginning', exact: true }).waitFor({ state: 'attached' });
+      }
+      const destination = transition === 'previous' ? 'episode-1' : 'episode-2';
+      fixture.holdEpisodeDetail = destination;
+      if (transition === 'continuation') {
+        await finishEpisodeFixture(native);
+        await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+      } else {
+        await page.waitForFunction(id => !document.getElementById(id).disabled, `${transition}-episode`);
+        await page.locator(`#${transition}-episode`).click();
+      }
+      assert.equal((await waitStarts(++starts)).body.ItemId, destination);
+      assert.equal(typeof fixture.episodeDetailResponse, 'function');
+      await page.evaluate(native => {
+        if (native) { window.__avplay.time = 42000; window.__avplay.listener.oncurrentplaytime(42000); }
+        else document.getElementById('video').currentTime = 42;
+      }, native);
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      assert.equal(await page.locator('main .play-actions').count(), 0, 'Details are still pending when playback stops');
+      fixture.holdEpisodeDetail = null; fixture.episodeDetailResponse();
+      await page.getByRole('button', { name: 'Resume at 0:42', exact: true }).click();
+      const resumed = await waitStarts(++starts);
+      assert.equal(resumed.body.ItemId, destination); assert.equal(resumed.body.PositionTicks, 420000000);
+      const stopped = fixture.requests.find(req => req.path === '/Sessions/Playing/Stopped' && req.body.ItemId === destination && req.body.PositionTicks === 420000000);
+      assert.ok(stopped); assert.deepEqual(fixture.pageErrors || [], []);
+    });
+  }
 }
 test('TV timeline supports pointer seeking and skips non-seekable media', async () => {
   await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
