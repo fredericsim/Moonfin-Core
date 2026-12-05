@@ -39,6 +39,9 @@ function handler(req, res) {
     let body = null;
     try { body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null; } catch {}
     fixture.requests.push({ path: url.pathname, method: req.method, query: Object.fromEntries(url.searchParams), body, auth: req.headers.authorization, origin: req.headers.origin });
+    if (fixture.cacheProgress && req.method === 'GET' && /^\/(Users\/viewer\/Items|Shows\/)/.test(url.pathname)) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+    }
     if (url.pathname === '/Moonfin/Web/config.json') { json(res, { brandingName: 'Sopolak', defaultServerUrl: fixture.serverBase || base }); return; }
     if (url.pathname === '/System/Info/Public') { json(res, { Id: 'fixture-server', ServerName: 'Fixture Jellyfin', Version: '10.11.0' }); return; }
     if (url.pathname === '/QuickConnect/Initiate') {
@@ -623,6 +626,7 @@ for (const [client, open, native] of [['browser', openLogin, false], ['installed
     await page.locator('#next-episode').click(); assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
     await page.waitForFunction(() => !document.getElementById('previous-episode').disabled);
     assert.equal(await page.locator('#next-episode').isDisabled(), true);
+    await page.locator('#player-panel').screenshot({ path: path.join(root, `.context/tv-episode-controls-${client}.png`) });
     await page.locator('#previous-episode').click(); assert.equal((await waitStarts(3)).body.ItemId, 'episode-1');
     assert.equal(fixture.requests.some(req => req.path.indexOf('/UserPlayedItems/') === 0), false);
     await page.keyboard.press('Escape');
@@ -823,6 +827,25 @@ for (const [client, open, native] of [['browser', openLogin, false], ['installed
     await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
     assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
     assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: cached watch progress cannot keep a finished episode in Continue watching or Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.cacheProgress = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('heading', { name: 'Another Beginning', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    for (const shelf of ['Continue watching', 'Up next']) {
+      await page.getByRole('button', { name: shelf, exact: true }).click();
+      await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).isVisible(), false);
+    }
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).click();
+    await page.getByRole('button', { name: 'Previous episode: S1 E1 · A New Horizon', exact: true }).click();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).count(), 0);
   });
 }
 for (const [client, open] of [['browser', openLogin], ['installed', openPackagedLogin]]) {

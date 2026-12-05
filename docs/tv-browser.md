@@ -71,6 +71,8 @@ playback. Finishing an episode reports its final position and saves it as watche
 in Jellyfin before offering the following episode, including across seasons.
 Home and series **Up next** then read the updated server progress. A five-second
 countdown starts the next episode automatically; **Stop** or Back cancels it.
+Progress reads bypass cached responses so Home cards and episode resume actions
+reflect the saved watched status, including on older TV browsers.
 Uncheck **Play next episode automatically** on an episode page to keep manual
 next-episode playback instead. This preference is saved on that TV. Playback
 keeps the selected quality and matches audio/subtitle languages when available,

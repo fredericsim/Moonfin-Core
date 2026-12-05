@@ -25,6 +25,7 @@
   var fullscreenFailure = null;
   var recoveryFullscreen = null;
   var episodeFlow = null;
+  var progressRead = 0;
   var timeline = document.getElementById('timeline'), seekPosition = null;
   var fieldId = 0, selectEdit = null;
   var deviceId = readStore('moonfin.tv.device') || ('tv-' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).substring(2, 12));
@@ -97,6 +98,14 @@
   function quote(value) { return String(value || '').replace(/["\\\r\n]/g, ''); }
   function request(method, path, params, body, done, anonymous, target) {
     var xhr = new XMLHttpRequest(), complete = false, requestServer = target ? target.server : server, requestSession = target ? target.session : session;
+    // Watch progress changes independently of these URLs. Older TV browsers
+    // can reuse cached detail/Resume/NextUp responses even after a watched save.
+    // A query nonce avoids that cache without adding CORS request headers.
+    if (method === 'GET' && requestSession && !anonymous && /^\/(Users\/[^/]+\/Items(?:\/|$)|Shows\/)/.test(path)) {
+      var freshParams = {}, key;
+      for (key in params) { if (Object.prototype.hasOwnProperty.call(params, key)) { freshParams[key] = params[key]; } }
+      freshParams._ = new Date().getTime() + '-' + (++progressRead); params = freshParams;
+    }
     function finish(error, result) {
       if (complete) { return; } complete = true;
       // An expired token returns to sign-in, rather than leaving broken shelves.
@@ -109,7 +118,7 @@
     catch (ignore) { setTimeout(function () { finish({ message: 'The server address is invalid or unsupported by this browser.' }); }, 0); return xhr; }
     // Allow live-tuner allocation to finish so cancellation can close its stream.
     xhr.timeout = path.indexOf('/PlaybackInfo') >= 0 ? (platform && !(body && body.AutoOpenLiveStream) ? 15000 : 90000) : 20000;
-    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.7' : '0.1.0') + '"';
+    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.8' : '0.1.0') + '"';
     if (requestSession && !anonymous) { auth += ', Token="' + quote(requestSession.token) + '"'; }
     xhr.setRequestHeader('Authorization', auth);
     xhr.setRequestHeader('Accept', 'application/json');
