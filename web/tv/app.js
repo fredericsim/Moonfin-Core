@@ -543,7 +543,7 @@
   }
   function renderDetail(id) {
     var current = generation, status = el('p', 'muted', 'Loading title…'); main.appendChild(status);
-    var loading = { id: id, progress: null }; pendingDetail = loading;
+    var loading = { id: id, progress: null, options: null }; pendingDetail = loading;
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items/' + encodeURIComponent(id), { Fields: 'MediaSources,MediaStreams,Overview' }, null, function (error, item) {
       if (current !== generation) { return; } clear(main);
       main.className = 'screen-detail screen-media' + (item && item.Type === 'Episode' ? ' screen-episode' : '');
@@ -580,7 +580,7 @@
         });
       }
       details.appendChild(copy); hero.appendChild(details);
-      if (item.Type !== 'Series' && item.Type !== 'Season' && !item.IsFolder) { renderPlayOptions(copy, item); }
+      if (item.Type !== 'Series' && item.Type !== 'Season' && !item.IsFolder) { renderPlayOptions(copy, item, item.Id === loading.id ? loading.options : null); }
       renderEpisodeLinks(copy, item);
       if (item.Type === 'Series' || item.Type === 'Season' || item.Type === 'Episode' || item.IsFolder) {
         if (item.Type !== 'Episode') { main.className = 'screen-children screen-media'; }
@@ -720,7 +720,7 @@
       });
     });
   }
-  function renderPlayOptions(container, item) {
+  function renderPlayOptions(container, item, savedOptions) {
     var actions = el('div', 'actions play-actions'), options = el('div', 'play-options');
     options.hidden = true;
     var source = item.MediaSources && item.MediaSources[0], streams = source && source.MediaStreams || [];
@@ -731,10 +731,10 @@
       if (stream.Type === 'Subtitle') { subtitles.push({ label: label, value: stream.Index }); }
     });
     var defaults = installed ? installed.playbackDefaults() : { bitrate: 8000000, compatibility: false };
-    var activeOptions = playbackItem && playbackItem.Id === item.Id && !player.hidden ? playerOptions : null;
-    if (activeOptions) { defaults.bitrate = activeOptions.bitrate; defaults.compatibility = activeOptions.compatibility; }
+    var selectedOptions = playbackItem && playbackItem.Id === item.Id && !player.hidden ? playerOptions : savedOptions;
+    if (selectedOptions) { defaults.bitrate = selectedOptions.bitrate; defaults.compatibility = selectedOptions.compatibility; }
     var quality = selectField('Streaming quality', [{ label: '1080p · up to 8 Mbps', value: 8000000 }, { label: '720p · up to 4 Mbps', value: 4000000 }, { label: '480p · up to 2 Mbps', value: 2000000 }], defaults.bitrate);
-    var audio = selectField('Audio', audios, activeOptions && activeOptions.audio !== null ? activeOptions.audio : ''), subtitle = selectField('Subtitles', subtitles, activeOptions ? activeOptions.subtitle : -1);
+    var audio = selectField('Audio', audios, selectedOptions && selectedOptions.audio !== null ? selectedOptions.audio : ''), subtitle = selectField('Subtitles', subtitles, selectedOptions ? selectedOptions.subtitle : -1);
     var compatible = check('Compatibility playback (convert video on the server)', defaults.compatibility);
     function resumeSeconds() { return item.UserData && item.UserData.PlaybackPositionTicks / 10000000 || 0; }
     function play(position, fullscreen) {
@@ -807,8 +807,9 @@
     });
   }
   function startPlayback(item, options, continuingEpisode, recovery) {
-    stopPlayback(false, false, null, !!continuingEpisode, recovery && recovery.fullscreen); var current = ++playGeneration;
-    recoveryFullscreen = recovery && recovery.fullscreen;
+    var fullscreen = recovery ? recovery.fullscreen : continuingEpisode && continuingEpisode.fullscreen;
+    stopPlayback(false, false, null, !!continuingEpisode, fullscreen); var current = ++playGeneration;
+    recoveryFullscreen = fullscreen;
     recoveryBudget = recovery ? recovery.budget : { attempts: 0, lastAt: null };
     recoveryPaused = !!(recovery && recovery.paused); playbackBuffering = true;
     if (installed) { installed.preparePlayback(item, options, !!nativePlayer); }
@@ -1063,19 +1064,21 @@
       return selected;
     }
     return { mediaSourceId: source && source.Id, bitrate: options.bitrate, compatibility: installed ? false : !!options.compatibility,
-      audio: track('Audio', options.audio, null), subtitle: track('Subtitle', options.subtitle, -1), position: 0 };
+      audio: track('Audio', options.audio, null), subtitle: track('Subtitle', options.subtitle, -1), position: 0,
+      htmlPlayer: !!options.htmlPlayer, alternateHls: !!options.alternateHls };
   }
   function startFollowingEpisode(flow) {
     if (!currentEpisodeFlow(flow) || !flow.finished || !flow.syncDone || !flow.nextReady || !flow.next || flow.syncError) { return; }
     var next = flow.next, options = followingOptions(flow);
+    var continuation = { fullscreen: playerFullscreenState() || flow.fullscreen };
     navigate({ name: 'detail', id: next.Id }, true);
-    startPlayback(next, options, true);
+    startPlayback(next, options, continuation);
   }
   function skipEpisode(previous) {
     var flow = episodeFlow, item = flow && (previous ? flow.previous : flow.next);
     if (!flow || flow.finished || !currentEpisodeFlow(flow) || !flow.nextReady || flow.nextError || !item) { return; }
-    var options = followingOptions(flow, item);
-    navigate({ name: 'detail', id: item.Id }, true); startPlayback(item, options, true);
+    var options = followingOptions(flow, item), continuation = { fullscreen: playerFullscreenState() };
+    navigate({ name: 'detail', id: item.Id }, true); startPlayback(item, options, continuation);
   }
   function showFollowingEpisode(flow) {
     if (!currentEpisodeFlow(flow) || !flow.finished || !flow.syncDone || flow.shown) { return; }
@@ -1111,14 +1114,14 @@
   function finishEpisode() {
     var flow = episodeFlow;
     if (!flow || !playbackStarted || !currentEpisodeFlow(flow) || flow.finished) { return; }
-    flow.finished = true;
+    flow.finished = true; flow.fullscreen = playerFullscreenState();
     flow.panel = el('div', 'episode-transition'); flow.content = el('div'); flow.actions = el('div', 'actions');
     flow.cancel = button('Stop', function () { stopPlayback(true); });
     flow.actions.appendChild(flow.cancel); flow.panel.appendChild(flow.content); flow.panel.appendChild(flow.actions); panel.appendChild(flow.panel);
     stopPlayback(false, true, function (error) {
       if (!currentEpisodeFlow(flow)) { return; }
       flow.syncDone = true; flow.syncError = error; showFollowingEpisode(flow);
-    }, true);
+    }, true, flow.fullscreen);
     document.getElementById('player-actions').hidden = true;
     setPlayerState('Saving watched status…'); focus(flow.cancel);
   }
@@ -1158,6 +1161,8 @@
     playGeneration++; fullscreenFailure = null; clearInterval(progressTimer); clearTimeout(controlsTimer); controlsTimer = null; clearTimeout(bufferingTimer);
     if (cancelPlayerScript) { cancelPlayerScript(); cancelPlayerScript = null; }
     if (playbackRequest) { playbackRequest.abort(); playbackRequest = null; }
+    // A delayed detail response still needs these choices after playback closes.
+    if (pendingDetail && playbackItem && pendingDetail.id === playbackItem.Id) { pendingDetail.options = playerOptions; }
     var completedItem = completed && playbackStarted && playbackItem, reportTarget = { server: server, session: session };
     sendReport('Stopped', function () {
       if (completedItem && completedItem.Type === 'Episode') { markEpisodePlayed(completedItem, reportTarget, done || function () {}); }
@@ -1177,7 +1182,14 @@
         pendingDetail.progress = { PlaybackPositionTicks: userData.PlaybackPositionTicks,
           PlayedPercentage: userData.PlayedPercentage, Played: userData.Played };
       }
-      if (detailPlayback && detailPlayback.item.Id === playbackItem.Id) { detailPlayback.item.UserData = userData; detailPlayback.refresh(); }
+      if (detailPlayback && detailPlayback.item.Id === playbackItem.Id) {
+        // Watched/favorite controls retain this object from the detail render.
+        var detailData = detailPlayback.item.UserData || (detailPlayback.item.UserData = {});
+        ['PlaybackPositionTicks', 'PlayedPercentage', 'Played'].forEach(function (key) {
+          if (typeof userData[key] !== 'undefined') { detailData[key] = userData[key]; }
+        });
+        detailPlayback.refresh();
+      }
     }
     if (playback && playback.playSessionId && session) { request('DELETE', '/Videos/ActiveEncodings', { deviceId: deviceId, playSessionId: playback.playSessionId }, null, function () {}); }
     if (playback && playback.source.LiveStreamId && session) { request('POST', '/LiveStreams/Close', { LiveStreamId: playback.source.LiveStreamId }, null, function () {}); }
@@ -1186,7 +1198,7 @@
     // otherwise lose the fullscreen state while its fullscreen surface stays up.
     if (wasOpen && !keepPlayer && !keepFullscreen) { exitPlayerFullscreen(); }
     // Episode transitions and decoder recovery both keep the player visible.
-    // Only recovery retains the old source for legacy video fullscreen.
+    // Retain the old source until replacement when preserving fullscreen.
     player.hidden = !(keepPlayer || keepFullscreen);
     if (hls) { hls.destroy(); hls = null; }
     if (nativePlayer) { nativePlayer.close(); }
@@ -1338,7 +1350,7 @@
     // Reopen the same strategy and choices. This fully resets the TV decoder,
     // just like exiting and starting again, without making the viewer navigate.
     startPlayback(item, options, false, { budget: budget, paused: paused, returnFocus: returnFocus,
-      fullscreen: isPlayerFullscreen() ? { nativeVideo: !!video.webkitDisplayingFullscreen } : null });
+      fullscreen: playerFullscreenState() });
     showNotice(options.live ? 'Resyncing audio at the live edge…' : 'Resyncing audio at your current position…');
   }
   function seekTo(position) {
@@ -1378,6 +1390,7 @@
     var current = document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement || document.mozFullScreenElement || document.msFullscreenElement;
     return !!((current && (current === player || player.contains(current))) || video.webkitDisplayingFullscreen);
   }
+  function playerFullscreenState() { return isPlayerFullscreen() ? { nativeVideo: !!video.webkitDisplayingFullscreen } : null; }
   function updateFullscreenButton() {
     var active = isPlayerFullscreen(); if (active) { fullscreenFailure = null; }
     document.getElementById('fullscreen').textContent = active ? 'Exit full screen' : 'Full screen';
@@ -1416,6 +1429,7 @@
   }
   document.getElementById('fullscreen').onclick = function () {
     recoveryFullscreen = null;
+    if (episodeFlow && episodeFlow.finished) { episodeFlow.fullscreen = null; }
     if (isPlayerFullscreen()) { exitPlayerFullscreen(); updateFullscreenButton(); }
     else { enterPlayerFullscreen(); }
   };
