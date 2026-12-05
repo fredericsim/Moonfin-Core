@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <title>Moonfin TV</title>
   <link rel="icon" href="../favicon.png?v=red-f-1">
-  <link rel="stylesheet" href="tv.css?v=tv-ui-1">
-  <link rel="stylesheet" href="theme.css?v=tv-ui-1">
+  <link rel="stylesheet" href="tv.css?v=tv-controls-1">
+  <link rel="stylesheet" href="theme.css?v=tv-controls-1">
 </head>
 <body>
   <header id="header">
@@ -18,16 +18,18 @@
   </header>
   <main id="main" tabindex="-1"><div class="welcome"><p class="eyebrow">MADE FOR THE BIG SCREEN</p><h1>Your library. Your remote.</h1><p>Connecting to your server…</p></div></main>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-  <footer id="footer"><span>Arrow keys to move &nbsp; · &nbsp; OK to select &nbsp; · &nbsp; Back to return</span><a href="../?tv=0">Open full Moonfin</a></footer>
+  <footer id="footer"><span>Arrow keys to move &nbsp; · &nbsp; OK to select &nbsp; · &nbsp; Back to return</span></footer>
   <section id="player" role="dialog" aria-modal="true" aria-label="Video player" hidden>
     <video id="video" crossorigin="anonymous" playsinline webkit-playsinline preload="metadata"></video>
     <div id="player-panel">
       <p id="player-state" role="status" aria-live="polite"></p>
       <h2 id="player-title"></h2>
-      <div class="timeline"><div id="timeline-progress"></div></div>
+      <div id="timeline" class="timeline" role="slider" tabindex="-1" aria-label="Playback position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true"><div class="timeline-track"><div id="timeline-progress"></div></div><span id="timeline-thumb" aria-hidden="true"></span></div>
       <p id="player-time">0:00</p>
       <div class="actions" id="player-actions">
         <button id="toggle-play" type="button">Pause</button>
+        <button id="previous-episode" type="button" hidden disabled>Previous episode</button>
+        <button id="next-episode" type="button" hidden disabled>Next episode</button>
         <button id="seek-back" type="button">Back 30s</button>
         <button id="seek-forward" type="button">Forward 30s</button>
         <button id="resync-audio" type="button" disabled>Resync audio</button>
@@ -35,11 +37,11 @@
         <button id="hide-controls" type="button">Hide controls</button>
         <button id="stop-playback" type="button">Stop</button>
       </div>
-      <p class="muted">OK / Up: controls · Left / Right: seek · Down: hide controls · Back: stop</p>
+      <p class="muted">Up: timeline · Left / Right on timeline: seek · Down: buttons · Back: stop</p>
     </div>
   </section>
   <noscript><p class="welcome">JavaScript is needed to connect to your Jellyfin library.</p></noscript>
-  <script src="core.js?v=tv-ui-1"></script>
-  <script src="app.js?v=tv-ui-1"></script>
+  <script src="core.js?v=tv-controls-1"></script>
+  <script src="app.js?v=tv-controls-1"></script>
 </body>
 </html>

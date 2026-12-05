@@ -22,7 +22,7 @@ https://your-server/Moonfin/Web/tv/index.html
 
 The main web entry redirects recognizable TV user agents before loading Flutter.
 You can also open the normal entry with `?tv=1`. `?tv=0` opens the full app and
-remembers that choice for the browser session. The TV footer links to the full app.
+remembers that choice for the browser session. TV clients have no link out to the full web app.
 The dedicated TV URL always works without user-agent detection.
 
 The page reads `../config.json`, including `brandingName`, `defaultServerUrl` and
@@ -90,6 +90,12 @@ fading into the near-black background behind the rows.
   screen. During playback they stop the movie first.
 - Media play/pause/stop/rewind/fast-forward keys are handled when the browser
   delivers them. When playback controls are hidden, left/right seek 30 seconds.
+- Up focuses the timeline; Left/Right seek 30 seconds per press (or repeat while
+  held). Down returns to the playback buttons. The focused timeline stays visible
+  and also supports pointer seeking. It is disabled for non-seekable/live media.
+- Previous/Next episode buttons are available in both TV players and episode
+  details. Boundaries are disabled; skipping an unfinished episode does not mark
+  it watched.
 - Playback controls hide after four seconds without input while playing. Repeated
   playback events and stationary TV-pointer jitter do not keep them open. OK/Up
   brings them back; OK on hidden controls does not pause the movie. Down or

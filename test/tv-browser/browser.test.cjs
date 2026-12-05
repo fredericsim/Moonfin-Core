@@ -127,15 +127,16 @@ function handler(req, res) {
     }
     if (url.pathname === '/Shows/series-1/Episodes') {
       let all = fixtureEpisodes();
-      if (url.searchParams.has('StartItemId')) {
+      if ((url.searchParams.has('StartItemId') || url.searchParams.has('AdjacentTo'))) {
         if (fixture.failNextEpisode) { json(res, {}, 503); return; }
-        all = all.slice(Math.max(0, all.findIndex(item => item.Id === url.searchParams.get('StartItemId'))));
+        const index = all.findIndex(item => item.Id === (url.searchParams.get('AdjacentTo') || url.searchParams.get('StartItemId')));
+        all = url.searchParams.has('AdjacentTo') ? all.slice(Math.max(0, index - 1), index + 2) : all.slice(Math.max(0, index));
       }
       if (url.searchParams.get('SeasonId')) { all = all.filter(item => item.SeasonId === url.searchParams.get('SeasonId')); }
       if (url.searchParams.get('IsMissing') === 'false') { all = all.filter(item => !item.IsMissing && !item.IsVirtualItem); }
       const start = Number(url.searchParams.get('StartIndex') || 0), limit = Number(url.searchParams.get('Limit') || all.length);
       const respond = () => json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length });
-      if (fixture.holdNextEpisode && url.searchParams.has('StartItemId')) { fixture.nextEpisodeResponses = fixture.nextEpisodeResponses || []; fixture.nextEpisodeResponses.push(respond); }
+      if (fixture.holdNextEpisode && (url.searchParams.has('StartItemId') || url.searchParams.has('AdjacentTo'))) { fixture.nextEpisodeResponses = fixture.nextEpisodeResponses || []; fixture.nextEpisodeResponses.push(respond); }
       else { respond(); } return;
     }
     if (/\/PlaybackInfo$/.test(url.pathname)) {
@@ -592,6 +593,55 @@ async function finishEpisodeFixture(native) {
   }, native);
 }
 for (const [client, open, native] of [['browser', openLogin, false], ['installed', openPackagedLogin, true]]) {
+  test(`TV timeline ${client}: remote focus, repeated seeking, boundaries and return to buttons`, async () => {
+    if (native) await mockAvplay(); await login(true, open); await detail();
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    const slider = page.getByRole('slider', { name: 'Playback position' });
+    await page.waitForFunction(() => document.getElementById('timeline').tabIndex === 0);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await slider.evaluate(node => node === document.activeElement), true);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => Math.abs((native ? __avplay.time / 1000 : document.getElementById('video').currentTime) - 90) < 1, native);
+    assert.equal(await slider.getAttribute('aria-valuenow'), '90');
+    await page.clock.install(); await page.clock.runFor(5100);
+    assert.equal(await page.locator('#player-panel').isVisible(), true);
+    await page.clock.resume();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(native => (native ? __avplay.time : document.getElementById('video').currentTime) === 0, native);
+    for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(native => (native ? __avplay.time / 1000 : document.getElementById('video').currentTime) === 179, native);
+    await page.screenshot({ path: path.join(root, `.context/tv-timeline-${client}.png`) });
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('#toggle-play').evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Escape'); assert.equal(await page.locator('#player').isVisible(), false);
+  });
+  test(`TV episodes ${client}: player Previous/Next buttons skip without marking unfinished episodes watched`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.locator('#next-episode').waitFor(); await page.waitForFunction(() => !document.getElementById('next-episode').disabled);
+    assert.equal(await page.locator('#previous-episode').isDisabled(), true);
+    await page.locator('#next-episode').click(); assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.waitForFunction(() => !document.getElementById('previous-episode').disabled);
+    assert.equal(await page.locator('#next-episode').isDisabled(), true);
+    await page.locator('#previous-episode').click(); assert.equal((await waitStarts(3)).body.ItemId, 'episode-1');
+    assert.equal(fixture.requests.some(req => req.path.indexOf('/UserPlayedItems/') === 0), false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Next episode: S2 E1 · Another Beginning', exact: true }).click();
+    await page.getByRole('button', { name: `Previous episode: S1 E1 · ${episode.Name}`, exact: true }).click();
+    await page.getByRole('heading', { name: episode.Name, exact: true }).waitFor();
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
+test('TV timeline supports pointer seeking and skips non-seekable media', async () => {
+  await login(); await detail(); await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+  await page.waitForFunction(() => document.getElementById('timeline').tabIndex === 0);
+  const box = await page.locator('#timeline').boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => Math.abs(document.getElementById('video').currentTime - 90) < 1);
+  await page.evaluate(() => { Object.defineProperty(document.getElementById('video'), 'duration', { configurable: true, value: Infinity }); document.getElementById('video').dispatchEvent(new Event('timeupdate')); });
+  assert.equal(await page.locator('#timeline').getAttribute('aria-disabled'), 'true');
+  assert.equal(await page.locator('#timeline').getAttribute('tabindex'), '-1');
+});
+for (const [client, open, native] of [['browser', openLogin, false], ['installed', openPackagedLogin, true]]) {
   test(`TV episodes ${client}: choose episodes from series and episode details, with seasons, paging and watched markers`, async () => {
     if (native) await mockAvplay(); episodeChain();
     fixture.heroArtwork = true;
@@ -1008,6 +1058,7 @@ test('Samsung AVPlay drives playback, resume, remote seek and stop without HTML 
   assert.equal(await page.evaluate(() => window.__avplay.playing), true);
   await page.getByRole('button', { name: 'Forward 30s', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('player-time').textContent.indexOf('0:42') === 0);
+  await page.waitForFunction(() => window.__avplay.time >= 42000);
   await samsungBack();
   assert.equal(Math.floor((await waitRequest('/Sessions/Playing/Stopped')).body.PositionTicks / 10000000), 42);
   assert.equal(await page.evaluate(() => window.__avplay.closed), 1);
@@ -1409,7 +1460,7 @@ test('installed-only navigation is absent from the TV browser frontend', async (
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
   }
   assert.equal(await page.evaluate(() => typeof window.MoonfinTVInstalled), 'undefined');
-  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 0);
 });
 test('TV browsers redirect before downloading Flutter, with an explicit full-app escape hatch', async () => {
   await context.setExtraHTTPHeaders({});
@@ -1418,7 +1469,8 @@ test('TV browsers redirect before downloading Flutter, with an explicit full-app
   await page.waitForURL('**/tv/index.html');
   await page.getByRole('button', { name: 'Sign in with your phone', exact: true }).waitFor();
   assert.equal(fixture.requests.some(req => req.path.endsWith('flutter_bootstrap.js')), false);
-  await page.getByRole('link', { name: 'Open full Moonfin' }).click();
+  assert.equal(await page.getByRole('link', { name: 'Open full Moonfin' }).count(), 0);
+  await page.goto(base + '/Moonfin/Web/?tv=0');
   await page.waitForFunction(() => window.__flutterFixtureLoaded === true);
   assert.match(page.url(), /tv=0/);
 });
@@ -1476,6 +1528,8 @@ test('resume, selected tracks, pause, seek, stop and transcode cleanup reach Jel
   assert.equal(started.body.PositionTicks, 120000000); assert.equal(started.body.AudioStreamIndex, 1);
   assert.equal(started.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Stop', exact: true }).focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'timeline');
+  await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-play');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('toggle-play').textContent === 'Play');
@@ -1825,7 +1879,7 @@ test('alternate playback hides controls despite repeated playing events and TV p
   await showPlaybackOptions(); await page.getByLabel('Compatibility playback (convert video on the server)', {exact: true}).check();
   await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
   await rejectNativeHls(); await page.getByRole('button', { name: 'Try alternate streaming player', exact: true }).click(); await waitStarts(2);
-  await page.clock.install(); await page.keyboard.press('ArrowUp');
+  await page.clock.install(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowDown');
   await page.evaluate(() => document.getElementById('player').dispatchEvent(new MouseEvent('mousemove', {clientX: 100, clientY: 100})));
   for (let i = 0; i < 5; i++) {
     await page.clock.runFor(1000);

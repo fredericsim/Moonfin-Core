@@ -159,3 +159,14 @@ html[data-theme="red"] .card:focus .card-subtitle { color: #404040; }
   .episode-gallery .card { width: 20%; min-width: 130px; }
   .screen-episode .episode-links .episode-next-link { display: none; }
 }
+/* Focusable timeline uses ordinary DOM controls on legacy TV engines. */
+.timeline { position: relative; height: 24px; padding: 9px 0; background: transparent; cursor: pointer; }
+.timeline-track { height: 6px; background: #404040; border-radius: 3px; }
+#timeline:focus { outline: 4px solid #e50914; outline-offset: 4px; border-radius: 6px; }
+#timeline-thumb { display: none; position: absolute; width: 18px; height: 18px; top: 3px; margin-left: -9px; border-radius: 50%; background: #fff; }
+#timeline:focus #timeline-thumb { display: block; }
+#timeline[aria-disabled="true"] { opacity: .5; cursor: default; }
+html[data-theme="moonfin"] #timeline:focus { outline-color: #00a4dc; }
+@media (max-height: 600px) {
+  .screen-episode .episode-links .episode-next-link { display: inline-block; max-width: 140px; }
+}
