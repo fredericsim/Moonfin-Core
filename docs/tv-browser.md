@@ -9,6 +9,8 @@ This entry is specifically for TV browsers. The separate
 [installed Samsung TV app](samsung-tv-install.md) shares its API/browsing engine
 and adds native AVPlay, automatic server selection, favorites and Live TV.
 Those installed-only modules are not loaded by this browser page.
+Both clients use the same Red theme, left sidebar, focus styling and shared
+title-page stylesheet, while keeping the browser entry lightweight.
 
 ## Opening it
 
@@ -53,10 +55,13 @@ returning from a title restores its shelf and page. Libraries, search, seasons a
 episodes use pages of six titles to avoid long vertical grids. Compact layouts
 are checked at 960×540, 1280×648 and 1920×1080. Long descriptions can be expanded,
 and ordinary scrolling remains available for unusually long text and errors.
-Series and season pages use a compact header with Back beside the title, a
-two-line title limit and no large artwork/description block above the cards.
-The full title remains in the heading's accessible text and tooltip.
-Title details include resume/start-over, audio/subtitle selection and quality.
+Title pages follow Moonfin's app layout with artwork, a title/overview header,
+prominent resume/start-over actions and pill-shaped section tabs. Series pages
+offer Seasons and Episodes; season and episode pages include a season selector
+and a horizontal thumbnail gallery that scrolls as remote focus moves across it.
+Smaller TVs use a shorter header, clamped text and smaller thumbnails; full titles
+remain in accessible text and tooltips. **Playback options** expands the audio,
+subtitle, quality and automatic-next controls when needed.
 Series, season and episode details include **Choose episode**, which opens a
 season selector and pages of six episodes with watched markers. Episode details
 also link back to the series and forward to the following episode.

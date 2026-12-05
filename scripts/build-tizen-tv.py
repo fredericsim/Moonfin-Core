@@ -36,7 +36,7 @@ def build(output, server=None, fallback_servers=None):
     files = {}
     for name in ("config.xml", "icon.png", "index.html", "platform.js", "avplay.js", "discovery.js", "installed.js", "installed.css"):
         files[name] = (ROOT / "tizen/tv" / name).read_bytes()
-    for name in ("core.js", "app.js", "tv.css"):
+    for name in ("core.js", "app.js", "tv.css", "theme.css"):
         files["client/" + name] = (ROOT / "web/tv" / name).read_bytes()
     # Preserve ../vendor/ and ../config.json paths without bundling Flutter,
     # deployment settings, server credentials or unrelated web assets.

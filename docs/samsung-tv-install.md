@@ -137,7 +137,7 @@ Probes never include saved login tokens and cancel when leaving the screen.
 ## Install or update with Apps2Samsung
 
 The initial package was successfully installed and launched on the UN55KS8500
-using Apps2Samsung's account-free Tizen certificate. Version 0.2.5 keeps the same
+using Apps2Samsung's account-free Tizen certificate. Version 0.2.6 keeps the same
 package ID, `MnfTV2016x.MoonfinTV`, and appears as **Moonfin TV**.
 
 1. Keep the Mac and TV on the same network. On an M4 Mac use Apps2Samsung's

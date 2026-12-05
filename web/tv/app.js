@@ -108,7 +108,7 @@
     catch (ignore) { setTimeout(function () { finish({ message: 'The server address is invalid or unsupported by this browser.' }); }, 0); return xhr; }
     // Allow live-tuner allocation to finish so cancellation can close its stream.
     xhr.timeout = path.indexOf('/PlaybackInfo') >= 0 ? (platform && !(body && body.AutoOpenLiveStream) ? 15000 : 90000) : 20000;
-    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.5' : '0.1.0') + '"';
+    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.6' : '0.1.0') + '"';
     if (requestSession && !anonymous) { auth += ', Token="' + quote(requestSession.token) + '"'; }
     xhr.setRequestHeader('Authorization', auth);
     xhr.setRequestHeader('Accept', 'application/json');
@@ -176,6 +176,18 @@
       forgetSession(); showLogin();
     }));
     document.getElementById('account').textContent = session.name;
+    markNavigation();
+  }
+  function markNavigation() {
+    var names = { home: 'Home', search: 'Search', favorites: 'Favorites', live: 'Live TV', settings: 'Settings' }, section = route, i;
+    if (!names[section.name] && section.name !== 'library') {
+      for (i = routeIndex; i >= 0; i--) { if (names[routes[i].name] || routes[i].name === 'library') { section = routes[i]; break; } }
+    }
+    var title = names[section.name] || section.title, nodes = nav.querySelectorAll('button');
+    for (i = 0; i < nodes.length; i++) {
+      if (nodes[i].textContent === title) { nodes[i].setAttribute('aria-current', 'page'); }
+      else { nodes[i].removeAttribute('aria-current'); }
+    }
   }
   function showConnect(message) {
     if (installed) { installed.cancelDiscovery(); }
@@ -297,7 +309,7 @@
       pairTimer = setTimeout(poll, 2500);
     }, true);
   }
-  function routeKey(value) { return value.name + ':' + (value.id || '') + ':' + (value.seasonId || '') + ':' + (value.term || '') + ':' + (value.page || 0); }
+  function routeKey(value) { return value.name + ':' + (value.id || '') + ':' + (value.tab || '') + ':' + (value.seasonId || '') + ':' + (value.term || '') + ':' + (value.page || 0); }
   function navigate(next, replace) {
     if (!session) { return; }
     stopPairing();
@@ -353,6 +365,7 @@
   function renderRoute() {
     generation++; clear(main); window.scrollTo(0, 0); focus(main);
     main.className = 'screen-' + route.name;
+    markNavigation();
     if (installed && installed.renderRoute(route)) { return; }
     if (route.name === 'home') { renderHome(); }
     else if (route.name === 'detail') { renderDetail(route.id); }
@@ -372,10 +385,11 @@
     if (description) { main.appendChild(el('p', 'muted', description)); }
   }
   function poster(item) {
-    var wrap = el('span', 'poster'); wrap.appendChild(el('span', 'poster-placeholder', item.Type === 'Episode' ? 'TV' : 'M'));
+    var wrap = el('span', 'poster'); wrap.appendChild(el('span', 'poster-placeholder', item.Type === 'Episode' ? 'TV' : item.Type === 'Season' ? 'S' : 'M'));
     var imageId = item.Id, tag = item.ImageTags && item.ImageTags.Primary;
     if (!tag && item.SeriesPrimaryImageTag) { imageId = item.SeriesId; tag = item.SeriesPrimaryImageTag; }
-    if (tag) {
+    if (!tag && item.Type === 'Season' && item.SeriesId) { imageId = item.SeriesId; }
+    if (tag || (item.Type === 'Season' && item.SeriesId)) {
       var image = el('img'); image.alt = ''; image.width = 220; image.height = 330;
       image.src = C.apiUrl(server, '/Items/' + encodeURIComponent(imageId) + '/Images/Primary', { maxWidth: 220, quality: 80, tag: tag, ApiKey: session.token });
       image.onerror = function () { if (image.parentNode) { image.parentNode.removeChild(image); } }; wrap.appendChild(image);
@@ -390,9 +404,9 @@
   }
   function itemLabel(item) { return item.Type === 'Episode' ? (item.SeriesName || '') + ' · ' + item.Name : item.Name; }
   function cards(container, items, onFocused) {
-    var grid = el('div', 'cards');
+    var grid = el('div', 'cards' + (items.length && items[0].Type === 'Episode' ? ' episode-gallery' : ''));
     items.forEach(function (item) {
-      var card = button('', function () { navigate({ name: 'detail', id: item.Id }); }, 'card');
+      var card = button('', function () { navigate({ name: 'detail', id: item.Id }); }, 'card' + (item.Type === 'Episode' ? ' episode-card' : ''));
       if (onFocused) { card.addEventListener('focus', function () { onFocused(item); }); }
       card.setAttribute('data-focus-key', item.Id); card.setAttribute('aria-label', itemLabel(item)); card.appendChild(poster(item));
       card.appendChild(el('span', 'card-title', item.Name));
@@ -521,45 +535,62 @@
     var current = generation, status = el('p', 'muted', 'Loading title…'); main.appendChild(status);
     request('GET', '/Users/' + encodeURIComponent(session.userId) + '/Items/' + encodeURIComponent(id), { Fields: 'MediaSources,MediaStreams,Overview' }, null, function (error, item) {
       if (current !== generation) { return; } clear(main);
-      main.className = 'screen-detail';
-      var backButton = button('Back', back); main.appendChild(backButton);
-      if (error || !item) { errorBox(main, error ? error.message : 'This title is unavailable.', function () { renderRoute(); }); focusMain(); return; }
-      var details = el('div', 'row'), art = el('div', 'detail-art'); art.appendChild(poster(item)); details.appendChild(art);
+      main.className = 'screen-detail screen-media' + (item && item.Type === 'Episode' ? ' screen-episode' : '');
+      var backButton = button('Back', back, 'detail-back');
+      if (error || !item) { main.appendChild(backButton); errorBox(main, error ? error.message : 'This title is unavailable.', function () { renderRoute(); }); focusMain(); return; }
+      var hero = el('section', 'detail-hero'); main.appendChild(hero);
+      detailBackdrop(hero, item); hero.appendChild(backButton);
+      var details = el('div', 'row detail-hero-content'), art = el('div', 'detail-art'); art.appendChild(poster(item)); details.appendChild(art);
       var copy = el('div', 'detail-copy'); copy.appendChild(el('p', 'eyebrow', item.Type === 'Episode' ? item.SeriesName || 'EPISODE' : item.Type || 'YOUR LIBRARY'));
       var title = el('h1', '', item.Name); title.title = item.Name; copy.appendChild(title);
-      copy.appendChild(el('p', 'metadata', [item.ProductionYear, item.OfficialRating, item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(function (part) { return !!part; }).join('  ·  ')));
-      var overview = el('p', 'overview', item.Overview || ''); copy.appendChild(overview);
+      copy.appendChild(el('p', 'metadata', [item.Type === 'Episode' ? episodeNumber(item) : '', item.ProductionYear, item.OfficialRating, item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(function (part) { return !!part; }).join('  ·  ')));
+      var description = el('div', 'detail-description'), overview = el('p', 'overview', item.Overview || '');
+      description.appendChild(overview); copy.appendChild(description);
       if ((item.Overview || '').length > 60) {
+        description.className += ' has-more';
         var more = button('More about this title', function () {
           var expanded = overview.className.indexOf('expanded') >= 0;
           overview.className = expanded ? 'overview' : 'overview expanded'; more.textContent = expanded ? 'More about this title' : 'Less about this title';
+          description.className = expanded ? 'detail-description has-more' : 'detail-description has-more expanded';
           more.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-        }, 'overview-toggle'); more.setAttribute('aria-expanded', 'false'); copy.appendChild(more);
+        }, 'overview-toggle'); more.setAttribute('aria-expanded', 'false'); description.appendChild(more);
       }
       if (installed) {
         installed.itemActions(copy, item, function () {
           if (detailPlayback && detailPlayback.item === item) { detailPlayback.refresh(); }
         });
       }
-      details.appendChild(copy); main.appendChild(details);
+      details.appendChild(copy); hero.appendChild(details);
+      if (item.Type !== 'Series' && item.Type !== 'Season' && !item.IsFolder) { renderPlayOptions(copy, item); }
       renderEpisodeLinks(copy, item);
-      if (item.Type === 'Series' || item.Type === 'Season' || item.IsFolder) {
-        main.className = 'screen-children';
-        details.className = 'row collection-heading'; details.insertBefore(backButton, art);
-        var childContent = el('section'); childContent.appendChild(el('h2', '', item.Type === 'Series' ? 'Seasons' : 'Episodes')); main.appendChild(childContent);
-        var path = item.Type === 'Series' ? '/Shows/' + encodeURIComponent(item.Id) + '/Seasons' : '/Shows/' + encodeURIComponent(item.SeriesId || item.Id) + '/Episodes';
+      if (item.Type === 'Series' || item.Type === 'Season' || item.Type === 'Episode' || item.IsFolder) {
+        if (item.Type !== 'Episode') { main.className = 'screen-children screen-media'; }
+        var isSeasons = item.Type === 'Series' && route.tab !== 'episodes';
+        var tabs = el('div', 'detail-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Title sections');
+        (item.Type === 'Series' ? ['Seasons', 'Episodes'] : ['Episodes']).forEach(function (label) {
+          var selected = isSeasons ? label === 'Seasons' : label === 'Episodes';
+          var tab = button(label, function () { navigate({ name: 'detail', id: item.Id, tab: label.toLowerCase(), page: 0 }, true); });
+          tab.setAttribute('aria-pressed', selected ? 'true' : 'false'); tabs.appendChild(tab);
+        });
+        main.appendChild(tabs);
+        var childContent = el('section', 'media-browser'); main.appendChild(childContent);
+        if (!isSeasons) {
+          renderEpisodePicker(childContent, { name: 'detail', id: item.Id, seriesId: item.SeriesId || item.Id,
+            seasonId: typeof route.seasonId === 'string' ? route.seasonId : (item.Type === 'Season' ? item.Id : item.SeasonId),
+            seasonNumber: typeof route.seasonId === 'string' ? null : item.ParentIndexNumber, page: route.page || 0, tab: 'episodes' }, function (next, replace) {
+            if (item.Type === 'Season' && next.seasonId !== item.Id) { next.id = next.seasonId || item.SeriesId; }
+            navigate(next, replace);
+          });
+          focusMain(); return;
+        }
         var page = route.page || 0;
-        var isSeasons = item.Type === 'Series';
-        var params = { UserId: session.userId, SeasonId: item.Type === 'Season' ? item.Id : null, Fields: 'PrimaryImageAspectRatio' };
-        // Jellyfin's Seasons endpoint returns the full list; Episodes supports paging.
-        if (!isSeasons) { params.StartIndex = page * pageSize; params.Limit = pageSize; params.EnableTotalRecordCount = true; }
-        request('GET', path, params, null, function (childError, data) {
+        // Jellyfin returns every season; page this small list locally.
+        request('GET', '/Shows/' + encodeURIComponent(item.Id) + '/Seasons', { UserId: session.userId, Fields: 'PrimaryImageAspectRatio' }, null, function (childError, data) {
           if (current !== generation) { return; }
           if (childError) { errorBox(childContent, childError.message, function () { renderRoute(); }); }
-          else if (!data || !data.Items || !data.Items.length) { childContent.appendChild(el('p', 'muted', 'No episodes available.')); }
+          else if (!data || !data.Items || !data.Items.length) { childContent.appendChild(el('p', 'muted', 'No seasons available.')); }
           else {
-            var children = isSeasons ? data.Items.slice(page * pageSize, (page + 1) * pageSize) : data.Items;
-            var total = isSeasons ? data.Items.length : data.TotalRecordCount;
+            var children = data.Items.slice(page * pageSize, (page + 1) * pageSize), total = data.Items.length;
             cards(childContent, children); var paging = el('div', 'page-actions');
             if (page > 0) { paging.appendChild(button('Previous page', function () { navigate({ name: 'detail', id: id, page: page - 1 }); })); }
             if (typeof total === 'number' ? (page + 1) * pageSize < total : children.length === pageSize) {
@@ -569,9 +600,18 @@
           }
           restoreFocus();
         });
-      } else { renderPlayOptions(copy, item); }
+      }
       focusMain();
     });
+  }
+  function detailBackdrop(container, item) {
+    var id = item.Id, tags = item.BackdropImageTags;
+    if ((!tags || !tags.length) && item.ParentBackdropItemId) { id = item.ParentBackdropItemId; tags = item.ParentBackdropImageTags; }
+    if (!tags || !tags.length) { return; }
+    var wrap = el('div', 'detail-backdrop'), image = el('img'); wrap.setAttribute('aria-hidden', 'true'); image.alt = '';
+    image.src = C.apiUrl(server, '/Items/' + encodeURIComponent(id) + '/Images/Backdrop/0', { maxWidth: 960, quality: 60, tag: tags[0], ApiKey: session.token });
+    image.onerror = function () { if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); } };
+    wrap.appendChild(image); wrap.appendChild(el('div', 'ambient-side')); wrap.appendChild(el('div', 'ambient-bottom')); container.appendChild(wrap);
   }
   function findNextEpisode(item, target, done) {
     return request('GET', '/Shows/' + encodeURIComponent(item.SeriesId) + '/Episodes', {
@@ -601,7 +641,7 @@
     function showNext(error, next) {
       if (current !== generation || error || !next) { return; }
       actions.appendChild(button((item.Type === 'Episode' ? 'Next episode: ' : 'Next up: ') + episodeNumber(next) + ' · ' + next.Name,
-        function () { navigate({ name: 'detail', id: next.Id }); }));
+        function () { navigate({ name: 'detail', id: next.Id }); }, item.Type === 'Episode' ? 'episode-next-link' : 'primary episode-next-link'));
     }
     if (item.Type === 'Episode') { findNextEpisode(item, { server: server, session: session }, showNext); }
     else {
@@ -610,14 +650,22 @@
     }
   }
   function renderEpisodes() {
-    var current = generation, episodeRoute = route, page = route.page || 0;
     main.className = 'screen-children screen-episodes';
     var headingRow = el('div', 'row collection-heading'), title = el('div', 'detail-copy');
     headingRow.appendChild(button('Back', back)); title.appendChild(el('h1', '', route.title || 'Episodes'));
     headingRow.appendChild(title); main.appendChild(headingRow);
+    renderEpisodePicker(main, route, function (next, replace) { navigate(next, replace); });
+  }
+  function renderEpisodePicker(container, episodeRoute, go) {
+    var current = generation, page = episodeRoute.page || 0, seriesId = episodeRoute.seriesId || episodeRoute.id;
     var controls = el('div', 'episode-picker'), content = el('section', '', 'Loading episodes…');
-    main.appendChild(controls); main.appendChild(content);
-    request('GET', '/Shows/' + encodeURIComponent(route.id) + '/Seasons', { UserId: session.userId, IsMissing: false }, null, function (error, data) {
+    container.appendChild(controls); container.appendChild(content);
+    function change(seasonId, nextPage, replace) {
+      var next = {}, key;
+      for (key in episodeRoute) { if (Object.prototype.hasOwnProperty.call(episodeRoute, key)) { next[key] = episodeRoute[key]; } }
+      next.seasonId = seasonId; delete next.seasonNumber; next.page = nextPage; go(next, replace);
+    }
+    request('GET', '/Shows/' + encodeURIComponent(seriesId) + '/Seasons', { UserId: session.userId, IsMissing: false }, null, function (error, data) {
       if (current !== generation) { return; }
       if (error) { clear(content); errorBox(content, error.message, function () { renderRoute(); }); focusMain(); return; }
       var seasons = data && data.Items || [], selected = episodeRoute.seasonId || '';
@@ -629,9 +677,9 @@
       seasons.forEach(function (season) { entries.push({ label: season.Name, value: season.Id }); });
       var choice = selectField('Season', entries, selected); controls.appendChild(choice.label);
       choice.input.onchange = function () {
-        navigate({ name: 'episodes', id: episodeRoute.id, title: episodeRoute.title, seasonId: choice.input.value, page: 0 }, true);
+        change(choice.input.value, 0, true);
       };
-      request('GET', '/Shows/' + encodeURIComponent(episodeRoute.id) + '/Episodes', {
+      request('GET', '/Shows/' + encodeURIComponent(seriesId) + '/Episodes', {
         UserId: session.userId, SeasonId: selected || null, IsMissing: false, EnableUserData: true,
         StartIndex: page * pageSize, Limit: pageSize, EnableTotalRecordCount: true, Fields: 'PrimaryImageAspectRatio'
       }, null, function (episodeError, result) {
@@ -643,7 +691,7 @@
         var paging = el('div', 'page-actions');
         function move(label, nextPage) {
           paging.appendChild(button(label, function () {
-            navigate({ name: 'episodes', id: episodeRoute.id, title: episodeRoute.title, seasonId: selected, page: nextPage });
+            change(selected, nextPage, false);
           }));
         }
         if (page > 0) { move('Previous page', page - 1); }
@@ -653,7 +701,8 @@
     });
   }
   function renderPlayOptions(container, item) {
-    var actions = el('div', 'actions'), options = el('div', 'play-options');
+    var actions = el('div', 'actions play-actions'), options = el('div', 'play-options');
+    options.hidden = true;
     var source = item.MediaSources && item.MediaSources[0], streams = source && source.MediaStreams || [];
     var audios = [{ label: 'Default audio', value: '' }], subtitles = [{ label: 'Off', value: -1 }];
     streams.forEach(function (stream) {
@@ -680,7 +729,10 @@
     }
     detailPlayback = { item: item, button: playButton, refresh: refreshResume }; refreshResume();
     actions.appendChild(playButton); actions.appendChild(restartButton);
-    actions.appendChild(button('Watch full screen', function () { var resume = resumeSeconds(); play(resume > 10 ? resume : 0, true); }));
+    if (!installed) { options.appendChild(button('Watch full screen', function () { var resume = resumeSeconds(); play(resume > 10 ? resume : 0, true); })); }
+    var configure = button('Playback options', function () {
+      options.hidden = !options.hidden; configure.setAttribute('aria-expanded', options.hidden ? 'false' : 'true');
+    }); configure.setAttribute('aria-expanded', 'false'); actions.appendChild(configure);
     options.appendChild(quality.label); if (audios.length > 1) { options.appendChild(audio.label); }
     if (subtitles.length > 1) { options.appendChild(subtitle.label); } if (!installed) { options.appendChild(compatible.label); }
     if (item.Type === 'Episode') {
