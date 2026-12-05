@@ -18,8 +18,12 @@ let host, browser, context, page, base, fixture, decoderVideo, packageTemp;
 const user = { Id: 'viewer', Name: 'Movie night' };
 const movie = { Id: 'movie-1', Name: 'The Last Observatory', Type: 'Movie', ProductionYear: 2026, OfficialRating: 'PG', RunTimeTicks: 1800000000, Overview: 'A quiet journey beyond the edge of the known sky.', ImageTags: { Primary: 'poster' }, UserData: { PlaybackPositionTicks: 120000000, PlayedPercentage: 20 }, MediaSources: [{ Id: 'source', MediaStreams: [{ Type: 'Audio', Index: 1, DisplayTitle: 'English · AAC stereo' }, { Type: 'Audio', Index: 3, DisplayTitle: 'French · AAC stereo' }, { Type: 'Subtitle', Index: 2, DisplayTitle: 'English · Subtitles' }] }] };
 const series = { Id: 'series-1', Name: 'The Long Way Home', Type: 'Series', ProductionYear: 2025, ImageTags: { Primary: 'series-poster' } };
-const season = { Id: 'season-1', SeriesId: series.Id, Name: 'Season 1', Type: 'Season', IsFolder: true };
-const episode = { ...movie, Id: 'episode-1', Name: 'A New Horizon', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name, ParentIndexNumber: 1, IndexNumber: 1 };
+const season = { Id: 'season-1', SeriesId: series.Id, Name: 'Season 1', Type: 'Season', IsFolder: true, IndexNumber: 1 };
+const episode = { ...movie, Id: 'episode-1', Name: 'A New Horizon', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name, SeasonId: season.Id, ParentIndexNumber: 1, IndexNumber: 1 };
+function fixtureEpisodes() {
+  const items = fixture.episodes || (fixture.episodeCount ? Array.from({ length: fixture.episodeCount }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}`, IndexNumber: i + 1 })) : [episode]);
+  return items.map(item => fixture.watched?.[item.Id] ? { ...item, UserData: { ...item.UserData, Played: true, PlaybackPositionTicks: 0, PlayedPercentage: 100 } } : item);
+}
 function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); }
 function handler(req, res) {
   if (fixture.allowCors) {
@@ -100,20 +104,39 @@ function handler(req, res) {
       fixture.isPlayed = req.method === 'POST';
       json(res, { Played: fixture.isPlayed, PlaybackPositionTicks: 0, PlayedPercentage: fixture.isPlayed ? 100 : 0 }); return;
     }
+    if (/^\/UserPlayedItems\/episode-/.test(url.pathname)) {
+      if (fixture.failWatched) { json(res, {}, 503); return; }
+      const id = url.pathname.split('/').at(-1);
+      setTimeout(() => {
+        (fixture.watched || (fixture.watched = {}))[id] = req.method === 'POST';
+        json(res, { Played: req.method === 'POST', PlaybackPositionTicks: 0 });
+      }, fixture.watchedDelay || 0); return;
+    }
     if (url.pathname === '/LiveTv/Channels') { json(res, { Items: [{ Id: 'channel-1', Name: 'News', Type: 'TvChannel', Number: '1', CurrentProgram: { Name: 'Morning headlines' } }], TotalRecordCount: 1 }); return; }
     if (url.pathname === '/LiveStreams/Close') { res.writeHead(204); res.end(); return; }
     if (url.pathname === '/Users/viewer/Items/series-1') { json(res, fixture.longCollections ? {...series, Name: series.Name + ' — The complete adventures across distant worlds'.repeat(8), Overview: 'A long series description. '.repeat(150), OfficialRating: 'TV-14'} : series); return; }
     if (url.pathname === '/Users/viewer/Items/season-1') { json(res, fixture.longCollections ? {...season, Name: season.Name + ' — A new chapter across distant worlds'.repeat(8), Overview: 'A long season description. '.repeat(150)} : season); return; }
-    if (url.pathname === '/Users/viewer/Items/episode-1') { json(res, episode); return; }
+    if (/^\/Users\/viewer\/Items\/episode-/.test(url.pathname)) {
+      const item = fixtureEpisodes().find(item => item.Id === url.pathname.split('/').at(-1));
+      json(res, item || {}, item ? 200 : 404); return;
+    }
     if (url.pathname === '/Shows/series-1/Seasons') {
       // The real seasons endpoint always returns the whole list, ignoring paging.
-      const items = fixture.seasonCount ? Array.from({ length: fixture.seasonCount }, (_, i) => ({ ...season, Id: `season-${i + 1}`, Name: `Season ${i + 1}` })) : [season];
+      const items = fixture.seasons || (fixture.seasonCount ? Array.from({ length: fixture.seasonCount }, (_, i) => ({ ...season, Id: `season-${i + 1}`, Name: `Season ${i + 1}`, IndexNumber: i + 1 })) : [season]);
       json(res, { Items: items, TotalRecordCount: items.length }); return;
     }
     if (url.pathname === '/Shows/series-1/Episodes') {
-      const all = fixture.episodeCount ? Array.from({ length: fixture.episodeCount }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}` })) : [episode];
+      let all = fixtureEpisodes();
+      if (url.searchParams.has('StartItemId')) {
+        if (fixture.failNextEpisode) { json(res, {}, 503); return; }
+        all = all.slice(Math.max(0, all.findIndex(item => item.Id === url.searchParams.get('StartItemId'))));
+      }
+      if (url.searchParams.get('SeasonId')) { all = all.filter(item => item.SeasonId === url.searchParams.get('SeasonId')); }
+      if (url.searchParams.get('IsMissing') === 'false') { all = all.filter(item => !item.IsMissing && !item.IsVirtualItem); }
       const start = Number(url.searchParams.get('StartIndex') || 0), limit = Number(url.searchParams.get('Limit') || all.length);
-      json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length }); return;
+      const respond = () => json(res, { Items: all.slice(start, start + limit), TotalRecordCount: all.length });
+      if (fixture.holdNextEpisode && url.searchParams.has('StartItemId')) { fixture.nextEpisodeResponses = fixture.nextEpisodeResponses || []; fixture.nextEpisodeResponses.push(respond); }
+      else { respond(); } return;
     }
     if (/\/PlaybackInfo$/.test(url.pathname)) {
       if (req.method === 'GET') { json(res, { MediaSources: movie.MediaSources }); return; }
@@ -141,8 +164,8 @@ function handler(req, res) {
       const color = colors[Number(id.replace(/\D/g, '')) % colors.length || 0];
       res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="220" height="330"><rect width="220" height="330" fill="${color}"/><circle cx="160" cy="90" r="55" fill="#d2bfa0" opacity=".65"/><path d="M0 270L70 130 150 280 220 170V330H0" fill="#0c1828"/><text x="20" y="310" fill="#fff" font-family="sans-serif" font-size="13">A FILM FROM YOUR LIBRARY</text></svg>`); return;
     }
-    if (url.pathname === '/Users/viewer/Items/Resume') { json(res, { Items: [movie, episode], TotalRecordCount: 2 }); return; }
-    if (url.pathname === '/Shows/NextUp') { json(res, { Items: [episode], TotalRecordCount: 1 }); return; }
+    if (url.pathname === '/Users/viewer/Items/Resume') { const items = [movie, ...fixtureEpisodes().filter(item => !item.UserData?.Played).slice(0, 1)]; json(res, { Items: items, TotalRecordCount: items.length }); return; }
+    if (url.pathname === '/Shows/NextUp') { const next = fixtureEpisodes().find(item => !item.UserData?.Played); json(res, { Items: next ? [next] : [], TotalRecordCount: next ? 1 : 0 }); return; }
     if (url.pathname === '/Users/viewer/Items') {
       let items;
       if (url.searchParams.get('Filters') === 'IsFavorite') { items = fixture.isFavorite ? [movie] : []; }
@@ -543,6 +566,198 @@ test('review: episodes keep server-side paging without slicing a second time', a
   assert.equal(await page.locator('main .card').count(), 4);
   assert.equal(fixture.requests.some(req => req.path.endsWith('/Episodes') && req.query.StartIndex === '6' && req.query.Limit === '6'), true);
 });
+function episodeChain() {
+  fixture.seasons = [season, { ...season, Id: 'season-2', Name: 'Season 2', IndexNumber: 2 }];
+  fixture.episodes = [episode, { ...episode, Id: 'episode-2', Name: 'Another Beginning', SeasonId: 'season-2', ParentIndexNumber: 2, IndexNumber: 1 }];
+}
+async function openEpisode(open) {
+  await login(true, open);
+  await page.getByRole('button', { name: 'Up next', exact: true }).click();
+  await page.getByRole('button', { name: `${series.Name} · ${fixture.episodes[0].Name}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).waitFor();
+}
+async function finishEpisodeFixture(native) {
+  await page.evaluate(native => {
+    if (native) { window.__avplay.time = 179000; window.__avplay.listener.onstreamcompleted(); }
+    else { const video = document.getElementById('video'); video.currentTime = 180; video.dispatchEvent(new Event('ended')); }
+  }, native);
+}
+for (const [client, open, native] of [['browser', openLogin, false], ['installed', openPackagedLogin, true]]) {
+  test(`TV episodes ${client}: choose episodes from series and episode details, with seasons, paging and watched markers`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.episodes = [...Array.from({ length: 7 }, (_, i) => ({ ...episode, Id: `episode-${i + 1}`, Name: `Episode ${i + 1}`, IndexNumber: i + 1 })),
+      { ...episode, Id: 'episode-8', Name: 'Season two premiere', SeasonId: 'season-2', ParentIndexNumber: 2, IndexNumber: 1 }];
+    fixture.watched = { 'episode-1': true };
+    await login(true, open);
+    await page.getByRole('button', { name: 'Recently added series', exact: true }).click();
+    await page.getByRole('button', { name: series.Name, exact: true }).click();
+    await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+    await page.getByLabel('Season', { exact: true }).waitFor();
+    await page.getByRole('button', { name: `${series.Name} · Episode 1`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 6);
+    assert.equal(await page.locator('.watched-badge').textContent(), 'Watched');
+    await page.getByRole('button', { name: 'Next page', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Episode 7`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 2);
+    await page.getByLabel('Season', { exact: true }).focus();
+    await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: `${series.Name} · Season two premiere`, exact: true }).waitFor();
+    assert.equal(await page.locator('main .card').count(), 1);
+    await page.locator('main .card').click();
+    await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+    await page.getByLabel('Season', { exact: true }).waitFor();
+    assert.equal(await page.getByLabel('Season', { exact: true }).inputValue(), 'season-2');
+    await page.getByRole('button', { name: `${series.Name} · Season two premiere`, exact: true }).click();
+    await page.getByRole('button', { name: 'View series', exact: true }).click();
+    await page.getByRole('heading', { name: series.Name, exact: true }).waitFor();
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: completion saves watched status, auto-plays across seasons and refreshes Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain();
+    fixture.episodes[0] = { ...episode, MediaSources: [{ Id: 'source', MediaStreams: [
+      { Type: 'Audio', Index: 1, Language: 'eng', DisplayTitle: 'English' }, { Type: 'Audio', Index: 3, Language: 'fra', DisplayTitle: 'French' },
+      { Type: 'Subtitle', Index: 2, Language: 'eng', DisplayTitle: 'English subtitles' }
+    ] }] };
+    fixture.episodes[1] = { ...fixture.episodes[1], MediaSources: [{ Id: 'source', MediaStreams: [
+      { Type: 'Audio', Index: 0, Language: 'eng', DisplayTitle: 'English' }, { Type: 'Audio', Index: 5, Language: 'fra', DisplayTitle: 'French' },
+      { Type: 'Subtitle', Index: 8, Language: 'eng', DisplayTitle: 'English subtitles' }
+    ] }] };
+    await openEpisode(open);
+    await page.getByLabel('Streaming quality', { exact: true }).selectOption('4000000');
+    await page.getByLabel('Audio', { exact: true }).selectOption('3');
+    await page.getByLabel('Subtitles', { exact: true }).selectOption('2');
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    if (!native) { await mockFullscreen('standard'); await page.getByRole('button', { name: 'Full screen', exact: true }).click(); }
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('heading', { name: 'Up next: S2 E1 · Another Beginning', exact: true }).waitFor();
+    assert.equal(fixture.watched['episode-1'], true);
+    const stopped = fixture.requests.find(req => req.path === '/Sessions/Playing/Stopped' && req.body.ItemId === 'episode-1');
+    assert.equal(stopped.body.PositionTicks, 1800000000);
+    await page.clock.runFor(5100); await page.clock.resume();
+    const next = await waitStarts(2);
+    assert.equal(next.body.ItemId, 'episode-2'); assert.equal(next.body.PositionTicks, 0);
+    const request = fixture.requests.find(req => req.path === '/Items/episode-2/PlaybackInfo' && req.method === 'POST');
+    assert.equal(request.body.MaxStreamingBitrate, 4000000);
+    assert.equal(request.body.AudioStreamIndex, 5); assert.equal(request.body.SubtitleStreamIndex, 8);
+    const stopIndex = fixture.requests.indexOf(stopped), watchedIndex = fixture.requests.findIndex(req => req.path === '/UserPlayedItems/episode-1');
+    assert.ok(stopIndex < watchedIndex && watchedIndex < fixture.requests.indexOf(request));
+    if (!native) assert.equal(await page.evaluate(() => window.__fullscreenFixture.active), true);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).count(), 0);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: stopping the next-episode countdown prevents automatic playback`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.clock.runFor(6100);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.equal(fixture.watched['episode-1'], true);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing/Stopped').length, 1);
+    await page.clock.resume();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'View series', exact: true }).click();
+    await page.getByRole('button', { name: 'Next up: S2 E1 · Another Beginning', exact: true }).waitFor();
+  });
+  test(`TV episodes ${client}: automatic next can be disabled while keeping manual next available`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByLabel('Play next episode automatically').focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.getByLabel('Play next episode automatically').isChecked(), false);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+    await page.clock.runFor(6100);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    await page.clock.resume(); await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByLabel('Play next episode automatically').waitFor();
+    assert.equal(await page.getByLabel('Play next episode automatically').isChecked(), false);
+  });
+  test(`TV episodes ${client}: the series finale finishes without looping to an earlier episode`, async () => {
+    if (native) await mockAvplay(); fixture.episodes = [episode]; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByText('Finished playing. No more episodes.', { exact: true }).waitFor();
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.watched['episode-1'], true);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    assert.equal(await page.locator('main .row:not([hidden]) .card').count(), 0);
+  });
+  test(`TV episodes ${client}: a late next-episode response cannot restart playback after Back`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.holdNextEpisode = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await page.clock.install(); await finishEpisodeFixture(native);
+    await waitRequest('/UserPlayedItems/episode-1');
+    await page.keyboard.press('Escape');
+    fixture.nextEpisodeResponses.forEach(respond => respond());
+    await page.clock.runFor(6100);
+    assert.equal(await page.locator('#player').isVisible(), false);
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+  test(`TV episodes ${client}: watched-status failures offer a retry before advancing`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.failWatched = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('alert').filter({ hasText: 'Could not save watched status.' }).waitFor();
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    fixture.failWatched = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+  });
+  test(`TV episodes ${client}: stopping an unfinished episode keeps it in Next Up`, async () => {
+    if (native) await mockAvplay(); episodeChain(); await openEpisode(open);
+    await page.getByRole('button', { name: 'Resume at 0:12', exact: true }).click(); await waitStarts(1);
+    await page.keyboard.press('Escape');
+    assert.equal(fixture.requests.some(req => req.path === '/UserPlayedItems/episode-1'), false);
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · ${episode.Name}`, exact: true }).waitFor();
+  });
+  test(`TV episodes ${client}: a failed next-episode lookup can be retried without losing completion`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.failNextEpisode = true; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native);
+    await page.getByRole('alert').filter({ hasText: 'Could not load the next episode.' }).waitFor();
+    assert.equal(fixture.watched['episode-1'], true);
+    fixture.failNextEpisode = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Play next episode', exact: true }).click();
+    assert.equal((await waitStarts(2)).body.ItemId, 'episode-2');
+    assert.equal(fixture.requests.filter(req => req.path === '/UserPlayedItems/episode-1').length, 1);
+  });
+  test(`TV episodes ${client}: Next Up refreshes when a watched save finishes after returning Home`, async () => {
+    if (native) await mockAvplay(); episodeChain(); fixture.watchedDelay = 350; await openEpisode(open);
+    await page.getByRole('button', { name: 'Play from beginning', exact: true }).click(); await waitStarts(1);
+    await finishEpisodeFixture(native); await waitRequest('/UserPlayedItems/episode-1');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await page.getByRole('button', { name: `${series.Name} · Another Beginning`, exact: true }).waitFor();
+    assert.equal(fixture.requests.filter(req => req.path === '/Sessions/Playing').length, 1);
+    assert.deepEqual(fixture.pageErrors || [], []);
+  });
+}
+for (const [client, open] of [['browser', openLogin], ['installed', openPackagedLogin]]) {
+  for (const viewport of [{ width: 960, height: 540 }, { width: 1280, height: 648 }]) {
+    test(`TV episode picker ${client} fits ${viewport.width}x${viewport.height}`, async () => {
+      if (client === 'installed') await mockTizen();
+      fixture.episodeCount = 30; await page.setViewportSize(viewport); await login(true, open);
+      await page.getByRole('button', { name: 'Recently added series', exact: true }).click();
+      await page.getByRole('button', { name: series.Name, exact: true }).click();
+      await page.getByRole('button', { name: 'Choose episode', exact: true }).click();
+      await page.getByRole('button', { name: 'Next page', exact: true }).waitFor();
+      const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight }));
+      assert.ok(size.scrollHeight <= size.height + 1 && size.scrollWidth <= size.width + 1, JSON.stringify(size));
+      await page.screenshot({ path: path.join(root, `.context/tv-episodes-${client}-${viewport.width}.png`) });
+    });
+  }
+}
 test('review: cross-origin VTT subtitles load on the real video element', async () => {
   await context.close(); context = await browser.newContext(); context.setDefaultTimeout(8000); page = await context.newPage();
   const mediaHost = http.createServer(handler); await new Promise(resolve => mediaHost.listen(0, '127.0.0.1', resolve));

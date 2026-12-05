@@ -57,6 +57,22 @@ Series and season pages use a compact header with Back beside the title, a
 two-line title limit and no large artwork/description block above the cards.
 The full title remains in the heading's accessible text and tooltip.
 Title details include resume/start-over, audio/subtitle selection and quality.
+Series, season and episode details include **Choose episode**, which opens a
+season selector and pages of six episodes with watched markers. Episode details
+also link back to the series and forward to the following episode.
+
+Both this browser client and the installed Samsung app support next-episode
+playback. Finishing an episode reports its final position and saves it as watched
+in Jellyfin before offering the following episode, including across seasons.
+Home and series **Up next** then read the updated server progress. A five-second
+countdown starts the next episode automatically; **Stop** or Back cancels it.
+Uncheck **Play next episode automatically** on an episode page to keep manual
+next-episode playback instead. This preference is saved on that TV. Playback
+keeps the selected quality and matches audio/subtitle languages when available,
+without reusing stream indexes from a different episode. A failed progress save
+or next-episode lookup offers a retry; stopping an unfinished episode does not
+mark it watched. The final episode finishes without looping back to the start.
+
 Home uses a small artwork tint near the top right, following the focused title and
 fading into the near-black background behind the rows.
 

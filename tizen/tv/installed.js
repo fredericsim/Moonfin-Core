@@ -148,7 +148,7 @@
       }));
       panel.appendChild(A.el('p', 'muted', 'Server: ' + A.state().server));
       panel.appendChild(A.button('Switch server', function () { cancelScan(); A.changeServer(); }));
-      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.4 · Installed TV app'));
+      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.5 · Installed TV app'));
       A.main.appendChild(panel); A.focusMain();
     }
     function renderLive(route) {
