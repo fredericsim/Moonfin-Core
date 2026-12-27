@@ -47,6 +47,7 @@ class RemoteSessionCastProvider
     final client = _clientFor(item);
     final sessions = await client.sessionApi.getSessions();
     final selfDeviceId = client.deviceInfo.id;
+    final mediaType = item.isAudioLike ? 'audio' : 'video';
 
     final targets = <CastTarget>[];
     for (final session in sessions) {
@@ -58,6 +59,11 @@ class RemoteSessionCastProvider
       if (supports is bool && !supports) {
         continue;
       }
+      final playable = session['PlayableMediaTypes'];
+      if (playable is List && playable.isNotEmpty &&
+          !playable.any((type) => type is String && type.toLowerCase() == mediaType)) {
+        continue;
+      }
       final deviceId = session['DeviceId']?.toString();
       if (deviceId != null && deviceId == selfDeviceId) {
         continue;
@@ -65,6 +71,10 @@ class RemoteSessionCastProvider
 
       final user = session['UserName'] as String?;
       final clientName = session['Client'] as String?;
+      final moonfinTv = clientName == 'Moonfin TV' || clientName == 'Moonfin TV Browser';
+      final capabilities = session['Capabilities'];
+      final commands = session['SupportedCommands'] ??
+          (capabilities is Map ? capabilities['SupportedCommands'] : null);
       final deviceName = session['DeviceName'] as String?;
       final nowPlaying = session['NowPlayingItem'] as Map<String, dynamic>?;
       final subtitle = nowPlaying != null
@@ -85,6 +95,10 @@ class RemoteSessionCastProvider
           kind: CastTargetKind.jellyfinSession,
           title: title,
           subtitle: subtitle,
+          // Older TV builds recognize track edits by a source-less PlayNow.
+          omitSourceForTrackChanges: moonfinTv,
+          supportsTrackCommands: moonfinTv && commands is List &&
+              commands.contains('SetAudioStreamIndex') && commands.contains('SetSubtitleStreamIndex'),
         ),
       );
     }
@@ -224,6 +238,8 @@ class RemoteSessionCastProvider
       positionTicks: (playState?['PositionTicks'] as num?)?.toInt() ?? 0,
       volume: _volumeFrom(session) ?? _lastSentVolume,
       item: item,
+      mediaSourceId: playState?['MediaSourceId']?.toString(),
+      audioStreamIndex: (playState?['AudioStreamIndex'] as num?)?.toInt(),
     );
   }
 

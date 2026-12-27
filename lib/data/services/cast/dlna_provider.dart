@@ -88,9 +88,12 @@ bool dlnaNeedsServerTrackPick(
   if (subtitleStreamIndex != null && subtitleStreamIndex >= 0) return true;
   if (audioStreamIndex == null) return false;
   final sources = item.mediaSources;
-  final source = mediaSourceId == null
+  final sourceId = mediaSourceId?.toLowerCase();
+  final source = sourceId == null
       ? (sources.length == 1 ? sources.single : null)
-      : sources.where((s) => s['Id'] == mediaSourceId).firstOrNull;
+      : sources
+            .where((s) => s['Id']?.toString().toLowerCase() == sourceId)
+            .firstOrNull;
   if (source == null) return true;
   final fileDefault = _defaultAudioIndex(_toStreams(source['MediaStreams']));
   return fileDefault == null || audioStreamIndex != fileDefault;

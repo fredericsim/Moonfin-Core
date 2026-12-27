@@ -6,6 +6,52 @@
   else { root.MoonfinTV = core; }
 }(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
+  // ISO 639 aliases from server_core's language_codes.dart and Moonfin's
+  // language_matching.dart. Tizen 2.4 cannot rely on Intl.Locale.
+  var languageAliases = {
+    'aa': 'aar', 'ab': 'abk', 'ae': 'ave', 'af': 'afr', 'ak': 'aka', 'am': 'amh', 'an': 'arg', 'ar': 'ara',
+    'as': 'asm', 'av': 'ava', 'ay': 'aym', 'az': 'aze', 'ba': 'bak', 'be': 'bel', 'bg': 'bul', 'bh': 'bih',
+    'bi': 'bis', 'bm': 'bam', 'bn': 'ben', 'bo': 'bod', 'br': 'bre', 'bs': 'bos', 'ca': 'cat', 'ce': 'che',
+    'ch': 'cha', 'co': 'cos', 'cr': 'cre', 'cs': 'ces', 'cu': 'chu', 'cv': 'chv', 'cy': 'cym', 'da': 'dan',
+    'de': 'deu', 'dv': 'div', 'dz': 'dzo', 'ee': 'ewe', 'el': 'ell', 'en': 'eng', 'eo': 'epo', 'es': 'spa',
+    'et': 'est', 'eu': 'eus', 'fa': 'fas', 'ff': 'ful', 'fi': 'fin', 'fj': 'fij', 'fo': 'fao', 'fr': 'fra',
+    'fy': 'fry', 'ga': 'gle', 'gd': 'gla', 'gl': 'glg', 'gn': 'grn', 'gu': 'guj', 'gv': 'glv', 'ha': 'hau',
+    'he': 'heb', 'hi': 'hin', 'ho': 'hmo', 'hr': 'hrv', 'ht': 'hat', 'hu': 'hun', 'hy': 'hye', 'hz': 'her',
+    'ia': 'ina', 'id': 'ind', 'ie': 'ile', 'ig': 'ibo', 'ii': 'iii', 'ik': 'ipk', 'io': 'ido', 'is': 'isl',
+    'it': 'ita', 'iu': 'iku', 'ja': 'jpn', 'jv': 'jav', 'ka': 'kat', 'kg': 'kon', 'ki': 'kik', 'kj': 'kua',
+    'kk': 'kaz', 'kl': 'kal', 'km': 'khm', 'kn': 'kan', 'ko': 'kor', 'kr': 'kau', 'ks': 'kas', 'ku': 'kur',
+    'kv': 'kom', 'kw': 'cor', 'ky': 'kir', 'la': 'lat', 'lb': 'ltz', 'lg': 'lug', 'li': 'lim', 'ln': 'lin',
+    'lo': 'lao', 'lt': 'lit', 'lu': 'lub', 'lv': 'lav', 'mg': 'mlg', 'mh': 'mah', 'mi': 'mri', 'mk': 'mkd',
+    'ml': 'mal', 'mn': 'mon', 'mr': 'mar', 'ms': 'msa', 'mt': 'mlt', 'my': 'mya', 'na': 'nau', 'nb': 'nob',
+    'nd': 'nde', 'ne': 'nep', 'ng': 'ndo', 'nl': 'nld', 'nn': 'nno', 'no': 'nor', 'nr': 'nbl', 'nv': 'nav',
+    'ny': 'nya', 'oc': 'oci', 'oj': 'oji', 'om': 'orm', 'or': 'ori', 'os': 'oss', 'pa': 'pan', 'pi': 'pli',
+    'pl': 'pol', 'ps': 'pus', 'pt': 'por', 'qu': 'que', 'rm': 'roh', 'rn': 'run', 'ro': 'ron', 'ru': 'rus',
+    'rw': 'kin', 'sa': 'san', 'sc': 'srd', 'sd': 'snd', 'se': 'sme', 'sg': 'sag', 'si': 'sin', 'sk': 'slk',
+    'sl': 'slv', 'sm': 'smo', 'sn': 'sna', 'so': 'som', 'sq': 'sqi', 'sr': 'srp', 'ss': 'ssw', 'st': 'sot',
+    'su': 'sun', 'sv': 'swe', 'sw': 'swa', 'ta': 'tam', 'te': 'tel', 'tg': 'tgk', 'th': 'tha', 'ti': 'tir',
+    'tk': 'tuk', 'tl': 'tgl', 'tn': 'tsn', 'to': 'ton', 'tr': 'tur', 'ts': 'tso', 'tt': 'tat', 'tw': 'twi',
+    'ty': 'tah', 'ug': 'uig', 'uk': 'ukr', 'ur': 'urd', 'uz': 'uzb', 've': 'ven', 'vi': 'vie', 'vo': 'vol',
+    'wa': 'wln', 'wo': 'wol', 'xh': 'xho', 'yi': 'yid', 'yo': 'yor', 'za': 'zha', 'zh': 'zho', 'zu': 'zul',
+    'alb': 'sqi', 'arm': 'hye', 'baq': 'eus', 'bur': 'mya', 'chi': 'zho', 'cze': 'ces', 'dut': 'nld', 'fre': 'fra',
+    'geo': 'kat', 'ger': 'deu', 'gre': 'ell', 'ice': 'isl', 'mac': 'mkd', 'mao': 'mri', 'may': 'msa', 'per': 'fas',
+    'rum': 'ron', 'slo': 'slk', 'tib': 'bod', 'wel': 'cym', 'french': 'fra', 'english': 'eng', 'italian': 'ita'
+  };
+  function languageCode(value) {
+    var code = String(value || '').trim().toLowerCase().split(/[-_]/)[0];
+    if (code === 'und') { return ''; }
+    return Object.prototype.hasOwnProperty.call(languageAliases, code) ? languageAliases[code] : code;
+  }
+  function languageTag(value) {
+    var parts = String(value || '').trim().toLowerCase().split(/[-_]/);
+    parts[0] = languageCode(parts[0]);
+    return parts[0] ? parts.join('-') : '';
+  }
+  function audioRole(stream) {
+    var label = (stream.Title || '') + ' ' + (stream.DisplayTitle || '');
+    if (stream.IsCommentary || /\bcommentary\b/i.test(label)) { return 'commentary'; }
+    if (stream.IsAudioDescription || /\b(audio description|descriptive audio)\b/i.test(label)) { return 'description'; }
+    return 'main';
+  }
   function normalizeServer(value) {
     var url = String(value || '').replace(/^\s+|\s+$/g, '');
     var parts = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(\/[^\s?#\\]*)?$/i.exec(url);
@@ -111,13 +157,13 @@
     var path = direct ? '/Videos/' + encodeURIComponent(itemId) + '/stream?' + query({
       Static: true, MediaSourceId: source.Id, DeviceId: deviceId, PlaySessionId: info.PlaySessionId
     }) : source.TranscodingUrl;
-    return { source: source, url: mediaUrl(server, path, token), method: direct ? 'DirectPlay' : 'Transcode', playSessionId: info.PlaySessionId };
+    return { source: source, url: mediaUrl(server, path, token), method: direct ? 'DirectPlay' : 'Transcode', playSessionId: info.PlaySessionId, live: !!options.live };
   }
   function report(itemId, playback, seconds, paused) {
     return {
       ItemId: itemId, MediaSourceId: playback.source.Id, PlaySessionId: playback.playSessionId,
       PositionTicks: Math.round(Math.max(0, Number(seconds) || 0) * 10000000),
-      IsPaused: !!paused, IsMuted: false, CanSeek: true, PlayMethod: playback.method,
+      IsPaused: !!paused, IsMuted: false, CanSeek: !playback.live, PlayMethod: playback.method,
       AudioStreamIndex: playback.audio, SubtitleStreamIndex: playback.subtitle,
       LiveStreamId: playback.source.LiveStreamId
     };
@@ -180,5 +226,5 @@
     }
     return best;
   }
-  return { normalizeServer: normalizeServer, origin: origin, query: query, apiUrl: apiUrl, mediaUrl: mediaUrl, deviceProfile: deviceProfile, playbackRequest: playbackRequest, playbackSource: playbackSource, report: report, formatTime: formatTime, playbackHealth: playbackHealth, nextFocus: nextFocus };
+  return { languageCode: languageCode, languageTag: languageTag, audioRole: audioRole, normalizeServer: normalizeServer, origin: origin, query: query, apiUrl: apiUrl, mediaUrl: mediaUrl, deviceProfile: deviceProfile, playbackRequest: playbackRequest, playbackSource: playbackSource, report: report, formatTime: formatTime, playbackHealth: playbackHealth, nextFocus: nextFocus };
 }));

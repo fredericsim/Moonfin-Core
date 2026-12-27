@@ -305,10 +305,36 @@ class _CastMiniPlayerContentState extends State<_CastMiniPlayerContent> {
     if (item == null) return;
     final target = _castService.activeTargetNotifier.value;
     if (target == null) return;
+    final trackContext = _castService.remoteTrackContext;
+    if (trackContext == null) return;
 
     final allStreams = item.mediaStreams;
     final streamType = audio ? 'Audio' : 'Subtitle';
     final streams = allStreams.where((s) => s['Type'] == streamType).toList();
+
+    // A receiver poll can fill in bitrate or default flags while the sheet
+    // is open. Compare the track's name, language and role at this index.
+    Object trackIdentity(Map<String, dynamic> track) => (
+      track['DisplayTitle'],
+      track['Title'],
+      track['Language'],
+      track['IsCommentary'] == true,
+      track['IsAudioDescription'] == true,
+      track['IsForced'] == true,
+      track['IsHearingImpaired'] == true,
+    );
+
+    bool stillAvailable(Map<String, dynamic> stream, int index) {
+      if (!mounted || _castService.remoteTrackContext != trackContext) return false;
+      final current = _castService.castItemNotifier.value;
+      if (current == null) return false;
+      if (identical(current, item)) return true;
+      // The first source confirmation can replace a track at the same index.
+      final tracks = current.mediaStreams.where((s) => s['Type'] == streamType);
+      return tracks.indexed.any((entry) =>
+          (entry.$2['Index'] ?? entry.$1) == index &&
+          trackIdentity(entry.$2) == trackIdentity(stream));
+    }
 
     final MediaServerClientFactory clientFactory =
         GetIt.instance<MediaServerClientFactory>();
@@ -375,18 +401,37 @@ class _CastMiniPlayerContentState extends State<_CastMiniPlayerContent> {
                         ),
                         onTap: () {
                           Navigator.pop(sheetCtx);
-                          final positionTicks =
-                              _castService.remotePositionNotifier.value;
-                          _doAction(() async {
+                          if (!stillAvailable(stream, streamIndex)) return;
+                          Future<void> send() async {
+                            if (target.supportsTrackCommands) {
+                              await client.sessionApi.sendGeneralCommand(
+                                target.id,
+                                audio ? 'SetAudioStreamIndex' : 'SetSubtitleStreamIndex',
+                                arguments: {
+                                  'Index': streamIndex.toString(),
+                                  'ItemId': item.id,
+                                  'MediaSourceId': ?_castService.remoteMediaSourceId,
+                                },
+                              );
+                              return;
+                            }
+                            // Older TVs interpret an outdated position as a fresh cast.
+                            if (target.omitSourceForTrackChanges && _castService.positionPollFailed) {
+                              throw Exception(l10n.unableToConnectToServer);
+                            }
                             await client.sessionApi.sendPlayCommand(
                               target.id,
                               playCommand: 'PlayNow',
                               itemIds: [item.id],
-                              startPositionTicks: positionTicks,
+                              startPositionTicks: _castService.remotePositionNotifier.value,
+                              mediaSourceId: target.omitSourceForTrackChanges ? null : _castService.remoteMediaSourceId,
                               audioStreamIndex: audio ? streamIndex : null,
                               subtitleStreamIndex: !audio ? streamIndex : null,
                             );
-                          });
+                          }
+                          _doAction(audio
+                              ? () => _castService.selectRemoteAudio(streamIndex, send)
+                              : send);
                         },
                       );
                     }),
@@ -483,16 +528,26 @@ class _CastMiniPlayerContentState extends State<_CastMiniPlayerContent> {
                             icon: Icon(Icons.skip_next_rounded, color: AppColorScheme.onSurface),
                             onPressed: () => _doAction(() => _castService.nextTrack(_kind)),
                           ),
-                        ] else if (_kind == CastTargetKind.jellyfinSession) ...[
-                          IconButton(
-                            icon: Icon(Icons.subtitles_outlined, color: AppColorScheme.onSurface),
-                            onPressed: () => _showTrackSelector(audio: false),
+                        ] else if (_kind == CastTargetKind.jellyfinSession)
+                          ValueListenableBuilder<Object?>(
+                            valueListenable: _castService.remoteTrackContextListenable,
+                            builder: (context, playback, _) {
+                              if (playback == null) return const SizedBox.shrink();
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: Icon(Icons.subtitles_outlined, color: AppColorScheme.onSurface),
+                                    onPressed: () => _showTrackSelector(audio: false),
+                                  ),
+                                  IconButton(
+                                    icon: Icon(Icons.audiotrack_outlined, color: AppColorScheme.onSurface),
+                                    onPressed: () => _showTrackSelector(audio: true),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
-                          IconButton(
-                            icon: Icon(Icons.audiotrack_outlined, color: AppColorScheme.onSurface),
-                            onPressed: () => _showTrackSelector(audio: true),
-                          ),
-                        ],
                       ],
                     ),
                   ),

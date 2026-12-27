@@ -7,7 +7,7 @@ or a TV developer-mode installation. No new backend service is needed.
 
 This entry is specifically for TV browsers. The separate
 [installed Samsung TV app](samsung-tv-install.md) shares its API/browsing engine
-and adds native AVPlay, automatic server selection, favorites and Live TV.
+and adds native AVPlay, automatic server selection and Live TV.
 Those installed-only modules are not loaded by this browser page.
 Both clients use the same Red theme, left sidebar, focus styling and shared
 title-page stylesheet, while keeping the browser entry lightweight.
@@ -49,32 +49,42 @@ login wall. Google sign-in is not added to other clients by this frontend.
 
 ## Browsing and remote controls
 
-Home has buttons for Continue watching, Up next, recent movies and recent series,
-with one shelf visible at a time. More/Previous titles page through longer shelves;
-returning from a title restores its shelf and page. Libraries, search, seasons and
-episodes use pages of six titles to avoid long vertical grids. Compact layouts
-are checked at 960×540, 1280×648 and 1920×1080. Long descriptions can be expanded,
-and ordinary scrolling remains available for unusually long text and errors.
-Title pages follow Moonfin's app layout with artwork, a title/overview header,
-prominent resume/start-over actions and pill-shaped section tabs. Series pages
-offer Seasons and Episodes; season and episode pages include a season selector
-and a horizontal thumbnail gallery that scrolls as remote focus moves across it.
-Smaller TVs use a shorter header, clamped text and smaller thumbnails; full titles
-remain in accessible text and tooltips. **Playback options** expands the audio,
-subtitle, quality and automatic-next controls when needed.
-Series, season and episode details include **Choose episode**, which opens a
-season selector and pages of six episodes with watched markers. Episode details
-also link back to the series and forward to the following episode.
+Home shows Continue watching, Up next, recent movies and recent series together,
+with regular wrapping card grids. An empty section does not hide the titles in
+other sections. Libraries and search use the same grids and vertical scrolling.
+Large categories and episode lists load 24 items at a time and append the next
+batch as remote focus approaches the end or the viewer scrolls down. If you
+press Down before the next row arrives, the cursor waits on the current card,
+then moves down one row in the same column. Moving elsewhere cancels that
+step. You can also select Load more. Layouts are checked at 960×540, 1280×648
+and 1920×1080.
+
+Title pages show artwork, a title/overview header and resume/start-over actions.
+Series, season and episode pages combine season buttons (**All**, **Season 1**,
+and so on) above one scrollable episode grid, including watched markers. There
+are no separate Seasons/Episodes tabs, season dropdown or Choose episode button.
+Season selection filters the grid in place without fetching the title again or
+resetting focus. Selecting an episode starts playback directly while retaining
+the episode grid, selected season and scroll position for returning after playback.
+
+Both TV clients omit Favorites. The installed client retains watched/unwatched
+actions. **Playback options** expands audio, subtitles, quality and automatic-next
+controls when needed. Episode OK/click starts playback directly; focus and hover
+only move the cursor and do not replace the detail header or request episode
+details. Full titles remain in accessible text and tooltips. Episode grids show
+six cards per row at 1080p and five at 720p, with the existing text sizes.
 
 Both this browser client and the installed Samsung app support next-episode
 playback. Finishing an episode reports its final position and saves it as watched
 in Jellyfin before offering the following episode, including across seasons.
 Home and series **Up next** then read the updated server progress. A five-second
-countdown starts the next episode automatically; **Stop** or Back cancels it.
+countdown starts the next episode automatically. The countdown pauses while
+the browser tab is hidden and resumes when you return. **Stop** or Back cancels it.
 Progress reads bypass cached responses so Home cards and episode resume actions
 reflect the saved watched status, including on older TV browsers.
 Uncheck **Play next episode automatically** on an episode page to keep manual
-next-episode playback instead. This preference is saved on that TV. Playback
+next-episode playback instead. If the TV cannot save the preference, it still
+applies for the current session. Playback
 keeps the selected quality and matches audio/subtitle languages when available,
 without reusing stream indexes from a different episode. A failed progress save
 or next-episode lookup offers a retry; stopping an unfinished episode does not
@@ -86,7 +96,7 @@ fading into the near-black background behind the rows.
 - Arrow keys move between visible controls; focused controls have a red outline.
 - OK/Enter activates buttons. Up/down move between form fields; left/right edit
   text. On a dropdown, arrows navigate to other controls until you press OK to
-  choose a value. While choosing, arrows change the value, OK confirms, and Back
+  open a visible choice list. While choosing, arrows move between choices, OK confirms, and Back
   restores the previous value without leaving the title screen.
 - Back/Escape, Samsung Return (`10009`) and LG Back (`461`) return to the previous
   screen. During playback they stop the movie first.
@@ -95,9 +105,9 @@ fading into the near-black background behind the rows.
 - Up focuses the timeline; Left/Right seek 30 seconds per press (or repeat while
   held). Down returns to the playback buttons. The focused timeline stays visible
   and also supports pointer seeking. It is disabled for non-seekable/live media.
-- Previous/Next episode buttons are available in both TV players and episode
-  details. Boundaries are disabled; skipping an unfinished episode does not mark
-  it watched.
+- Previous/Next episode buttons are available in both TV players. Boundaries are
+  disabled; skipping an unfinished episode does not mark it watched. Title pages
+  omit Next episode, View series and More about this title shortcuts.
 - Playback controls hide after four seconds without input while playing. Repeated
   playback events and stationary TV-pointer jitter do not keep them open. OK/Up
   brings them back; OK on hidden controls does not pause the movie. Down or
@@ -147,7 +157,10 @@ MSE support or TLS capabilities.
 
 Text VTT subtitles can be external tracks;
 other supported subtitle formats are negotiated for server burning. Selected
-tracks are requested before playback.
+tracks are requested before playback. If a cast title has no track names,
+the controls show the selected track numbers so Resume keeps both choices.
+When the next episode's library entry omits the tracks, the player checks
+PlaybackInfo for the matching languages before starting playback.
 
 **Resync audio** in the player controls reopens playback at the current position,
 preserving pause state, quality and track selections. Live TV rejoins the live

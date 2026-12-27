@@ -48,6 +48,115 @@
       try { saved = JSON.parse(A.readStore('moonfin.tv.playback') || '{}'); } catch (ignore) { saved = {}; }
       return { bitrate: [2000000, 4000000, 8000000].indexOf(Number(saved.bitrate)) >= 0 ? Number(saved.bitrate) : 8000000, compatibility: false };
     }
+    function audioLabel(track) {
+      var label = (track.Title || '') + ' ' + (track.DisplayTitle || '');
+      // Jellyfin can generate a display title from just the codec and channels.
+      // Such a label supplies no correction to a known language on this file.
+      var words = label.replace(/\b((he[- ]?)?aac|(e[- ]?)?ac-?3|dts|hd|ma|truehd|dolby|digital|plus|atmos|flac|mp3|opus|pcm|vorbis|stereo|mono|surround|channels?|default)\b/gi, '');
+      return /[^\s\d.,:/()·+–-]/.test(words) ? label : '';
+    }
+    function preferredAudio(source, fallbackStreams, fileStreams, requestedIndex, stableFile) {
+      var language = C.languageCode(A.state().session.audioLanguage);
+      // A missing track may be a partial response. An index explicitly
+      // reassigned to another type is invalid even in the library fallback.
+      var streams = source && source.MediaStreams || [], nonAudio = Object.create(null);
+      function noteType(stream) {
+        if (stream.Type) { nonAudio[stream.Index] = stream.Type !== 'Audio'; }
+      }
+      // A sparse POST can omit a video index already identified on this cut.
+      if (stableFile && fileStreams && fallbackStreams) { fallbackStreams.forEach(noteType); }
+      streams.forEach(noteType);
+      function isAudio(stream) {
+        return stream.Type === 'Audio' && typeof stream.Index === 'number' && stream.Index >= 0 && !nonAudio[stream.Index];
+      }
+      var audio = streams.filter(isAudio);
+      if (!audio.length && fallbackStreams) { audio = fallbackStreams.filter(isAudio); }
+      if (!audio.length && fileStreams) { audio = fileStreams.filter(isAudio); }
+      // A stable file can report every index but omit the language tags.
+      // Keep the reported roles and fill missing languages and labels by index.
+      var fileTracks = Object.create(null), specialAudio = Object.create(null);
+      var audioLists = [];
+      if (stableFile && audio.length) {
+        var known = (fallbackStreams || []).filter(isAudio);
+        var fileAudio = (fileStreams || []).filter(isAudio);
+        audioLists = [audio.slice(), known, fileAudio];
+        var candidates = known.concat(fileAudio);
+        candidates.forEach(function (track) {
+          var listed = fileTracks[track.Index], role = C.audioRole(track);
+          if (!listed || (!C.languageCode(listed.Language) &&
+              (C.languageCode(track.Language) || !audioLabel(listed)))) {
+            fileTracks[track.Index] = track;
+          }
+          if (role !== 'main') { specialAudio[track.Index] = role; }
+        });
+        if (fileAudio.length > known.length) { known = fileAudio; }
+        // Preserve file order when it contains the whole reported list.
+        // The first soundtrack matters for direct play.
+        if (known.length > audio.length && audio.every(function (stream) {
+          return known.some(function (track) { return track.Index === stream.Index; });
+        })) {
+          var reported = Object.create(null);
+          audio.forEach(function (stream) { reported[stream.Index] = stream; });
+          audio = known.map(function (track) { return reported[track.Index] || track; });
+        }
+        // Equally sized lists can describe different tracks on the same file.
+        // Keep reported indexes authoritative and add only missing choices.
+        candidates.forEach(function (track) {
+          if (!audio.some(function (stream) { return stream.Index === track.Index; })) {
+            audio.push(fileTracks[track.Index]);
+          }
+        });
+      }
+      // Even a single listed track can disagree with Jellyfin's default
+      // when PlaybackInfo returns a partial stream list.
+      var preferred, english, fileDefault, replaceRequested = !!nonAudio[requestedIndex];
+      audio.forEach(function (stream) {
+        var listed = fileTracks[stream.Index];
+        var tag = C.languageCode(stream.Language);
+        // A source can list the language but leave the default flag on the file.
+        if (stream.IsDefault || (stream.IsDefault == null && listed && listed.IsDefault)) { fileDefault = stream; }
+        // The server can report a language without repeating the file's role.
+        var role = specialAudio[stream.Index];
+        if (C.audioRole(stream) !== 'main' || (role === 'commentary' && stream.IsCommentary == null) ||
+            (role === 'description' && stream.IsAudioDescription == null)) {
+          if (stream.Index === requestedIndex) { replaceRequested = true; }
+          return;
+        }
+        if (stream.Index === requestedIndex && tag && tag !== 'eng' && tag !== language) {
+          replaceRequested = true;
+        }
+        var label = audioLabel(stream) || (listed && audioLabel(listed));
+        if (!tag && listed) { tag = C.languageCode(listed.Language); }
+        if (!tag && /\benglish\b/i.test(label)) { tag = 'eng'; }
+        if (language && tag === language && !preferred) { preferred = stream; }
+        if (tag === 'eng' && !english) { english = stream; }
+      });
+      // Keep an omitted choice. Correct an automatic pick only when the
+      // server identifies another language or a special soundtrack.
+      if (requestedIndex != null) {
+        if (preferred) { return preferred.Index; }
+        if (!replaceRequested) { return requestedIndex; }
+        // Clear an invalid override when only the server default remains.
+        return english ? english.Index : null;
+      }
+      var selected = preferred || english, defaultIndex = source && source.DefaultAudioStreamIndex;
+      if (!selected) { return null; }
+      // Merging overlapping lists can move a later soundtrack to the front.
+      // Check the original order, excluding stale labels for a reassigned index.
+      var selectedLanguage = C.languageCode(selected.Language);
+      var startsLater = audioLists.some(function (list) {
+        return list.some(function (track, index) {
+          if (!index || track.Index !== selected.Index) { return false; }
+          var tag = C.languageCode(track.Language);
+          return !tag || !selectedLanguage || tag === selectedLanguage;
+        });
+      });
+      // Direct play gives AVPlay the entire file. Ask Jellyfin for a single
+      // track when the first track or either default could play another language.
+      if (!startsLater && selected === audio[0] && (!fileDefault || fileDefault === selected) &&
+          (defaultIndex == null || defaultIndex < 0 || defaultIndex === selected.Index)) { return null; }
+      return selected.Index;
+    }
     function seeds() {
       var result = [A.readStore('moonfin.tv.server'), config.defaultServerUrl].concat(config.serverCandidates || []);
       return result.filter(function (value, index) { return value && result.indexOf(value) === index; });
@@ -97,32 +206,23 @@
       find.id = 'find-servers';
       container.appendChild(find); container.appendChild(status); container.appendChild(results);
     }
-    function itemActions(container, item, onChange) {
-      var version = A.state().generation, state = A.state();
+    function itemActions(container, item, saveWatched) {
+      var version = A.state().generation;
       var row = A.el('div', 'actions item-actions'), data = item.UserData || (item.UserData = {});
-      function toggle(label, key, path) {
-        var control = A.button('', function () {
-          var value = !data[key]; control.disabled = true;
-          A.request(value ? 'POST' : 'DELETE', path, { UserId: state.session.userId }, null, function (error, result) {
-            if (!current(version)) { return; } control.disabled = false;
-            if (error) { A.notice(error.message); return; }
-            if (result) {
-              for (var property in result) {
-                if (Object.prototype.hasOwnProperty.call(result, property)) { data[property] = result[property]; }
-              }
-            }
-            data[key] = result && typeof result[key] === 'boolean' ? result[key] : value; update();
-            if (onChange) { onChange(); }
-          });
+      if (item.Type !== 'Movie' && item.Type !== 'Episode') { return; }
+      var control = A.button('', function () {
+        control.disabled = true;
+        saveWatched(item, !data.Played, function (error) {
+          if (!current(version)) { return; }
+          control.disabled = false;
+          if (error) { A.notice(error.message); }
+          refresh();
         });
-        function update() { control.textContent = label[data[key] ? 1 : 0]; }
-        update(); row.appendChild(control);
-      }
-      toggle(['Add to favorites', 'Remove from favorites'], 'IsFavorite', '/UserFavoriteItems/' + encodeURIComponent(item.Id));
-      if (item.Type === 'Movie' || item.Type === 'Episode') {
-        toggle(['Mark watched', 'Mark unwatched'], 'Played', '/UserPlayedItems/' + encodeURIComponent(item.Id));
-      }
+      });
+      function refresh() { control.textContent = data.Played ? 'Mark unwatched' : 'Mark watched'; }
+      refresh(); row.appendChild(control);
       container.appendChild(row);
+      return refresh;
     }
     function renderSettings() {
       A.heading('TV settings', 'Playback defaults apply to new titles.');
@@ -139,7 +239,7 @@
       }));
       panel.appendChild(A.el('p', 'muted', 'Server: ' + A.state().server));
       panel.appendChild(A.button('Switch server', function () { cancelScan(); A.changeServer(); }));
-      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.8 · Installed TV app'));
+      panel.appendChild(A.el('p', 'muted', 'Moonfin TV · 0.2.172 · Installed TV app'));
       A.main.appendChild(panel); A.focusMain();
     }
     function renderLive(route) {
@@ -172,9 +272,9 @@
     }
     return {
       autoConnect: autoConnect, serverControls: serverControls, cancelDiscovery: cancelScan, playbackDefaults: defaults, itemActions: itemActions,
-      preparePlayback: preparePlayback, rememberStrategy: rememberStrategy, forgetStrategy: forgetStrategy,
+      preferredAudio: preferredAudio, preparePlayback: preparePlayback, rememberStrategy: rememberStrategy, forgetStrategy: forgetStrategy,
       renderNavigation: function (nav) {
-        [['Favorites', 'favorites'], ['Live TV', 'live'], ['Settings', 'settings']].forEach(function (entry) {
+        [['Live TV', 'live'], ['Settings', 'settings']].forEach(function (entry) {
           nav.appendChild(A.button(entry[0], function () { A.navigate({ name: entry[1], page: 0 }); }));
         });
       },
@@ -182,10 +282,7 @@
         cancelScan();
         if (route.name === 'settings') { renderSettings(); }
         else if (route.name === 'live') { renderLive(route); }
-        else if (route.name === 'favorites') {
-          A.heading('Favorites'); var content = A.el('div'); A.main.appendChild(content);
-          A.listing(content, { Recursive: true, IncludeItemTypes: 'Movie,Series,Episode', Filters: 'IsFavorite', SortBy: 'SortName' }, route);
-        } else { return false; }
+        else { return false; }
         return true;
       }
     };

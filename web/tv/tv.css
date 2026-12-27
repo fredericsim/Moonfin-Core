@@ -3,6 +3,8 @@
 html { background: #141414; color: #ffffff; font: 20px/1.35 Arial, Helvetica, sans-serif; }
 body { margin: 0; }
 [hidden] { display: none !important; }
+#startup { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15; background: #000; }
+#startup img { position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; width: 42%; height: auto; }
 a { color: #e50914; text-decoration: none; }
 button, input, select { font: inherit; }
 button, .button, input, select { border: 2px solid #404040; border-radius: 8px; background: #2a2a2a; color: #ffffff; padding: 9px 16px; }
@@ -31,6 +33,12 @@ p { margin: 8px 0 14px; }
 .field input, .field select { display: block; width: 100%; margin-top: 8px; }
 .select-hint { display: block; color: #b3b3b3; font-size: 16px; margin-top: 6px; }
 select[data-tv-editing="true"] { border-color: #e50914; background: #252525; }
+.select-dialog { position: fixed; left: 0; right: 0; top: 0; bottom: 0; z-index: 45; padding: 6vh 16%; background: rgba(0, 0, 0, .9); }
+.select-dialog .panel { max-height: 88vh; overflow-y: auto; }
+.select-dialog h2 { margin-top: 0; }
+.select-choices button { display: block; width: 100%; margin: 10px 0; text-align: left; }
+.select-choices button[aria-pressed="true"] { font-weight: bold; border-color: #e50914; }
+button[aria-disabled="true"] { opacity: .5; }
 .check { display: block; margin: 20px 0; }
 .check input { width: 24px; height: 24px; margin-right: 10px; vertical-align: middle; }
 .actions { margin-top: 24px; }
@@ -77,16 +85,13 @@ select[data-tv-editing="true"] { border-color: #e50914; background: #252525; }
 #player-time { margin: 8px 0; font-size: 18px; }
 #player-panel .actions { margin-top: 12px; }
 body.playing { overflow: hidden; }
+body.playing .notice { top: 6%; bottom: auto; pointer-events: none; }
 @media (max-width: 1000px) { html { font-size: 19px; } .card { width: 16.66%; } #header { padding: 10px 4%; } h1 { font-size: 28px; } .welcome h1 { font-size: 32px; } }
 @media (max-width: 600px) { .card { width: 50%; } .detail-art { display: none; } .detail-copy { width: 100%; } .search-form input { width: 100%; } .brand { margin-bottom: 10px; } }
 
-/* A single shelf/page stays on screen; ordinary scrolling remains a fallback. */
+/* Title and playback controls stay compact; browse grids scroll normally. */
 .screen-home > .eyebrow, .screen-library > .eyebrow, .screen-search > .eyebrow { display: none; }
 .screen-home > .muted { display: none; }
-.screen-home .row > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); margin: -1px; padding: 0; }
-.shelf-tabs { margin: 12px 0 8px; }
-.shelf-tabs button { font-size: 17px; padding: 8px 12px; margin: 0 10px 8px 0; }
-.shelf-tabs button[aria-pressed="true"] { background: #e50914; color: #ffffff; border-color: #e50914; }
 .screen-home .poster, .screen-library .poster, .screen-search .poster, .screen-children .poster { padding-top: 0; height: calc(100vh - 380px); min-height: 90px; max-height: 300px; max-width: 200px; margin: 0 auto; }
 .card-title { font-size: 18px; margin-top: 6px; }
 .card-subtitle { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -133,8 +138,6 @@ body.playing { overflow: hidden; }
   #main { padding-top: 12px; }
   h1, .screen-children .detail-copy h1 { font-size: 25px; }
   .welcome h1 { font-size: 30px; }
-  .shelf-tabs { margin-top: 8px; }
-  .shelf-tabs button { font-size: 15px; }
   .detail-copy .eyebrow { display: none; }
   .detail-copy .overview, .metadata { font-size: 15px; }
   #footer { font-size: 14px; padding-top: 4px; }

@@ -7,19 +7,19 @@
   <meta name="theme-color" content="#141414">
   <meta name="referrer" content="no-referrer">
   <title>Moonfin TV</title>
-  <script src="$WEBAPIS/webapis/webapis.js"></script>
   <link rel="icon" href="../favicon.png?v=red-f-1">
-  <link rel="stylesheet" href="tv.css?v=tv-progress-1">
-  <link rel="stylesheet" href="theme.css?v=tv-progress-1">
-  <link rel="stylesheet" href="../installed.css?v=tv-progress-1">
+  <link rel="stylesheet" href="tv.css?v=tv-grid-163">
+  <link rel="stylesheet" href="theme.css?v=tv-grid-163">
+  <link rel="stylesheet" href="../installed.css?v=tv-grid-163">
 </head>
 <body>
+  <div id="startup" role="status"><img src="fredflix.svg" alt="FREDFLIX"></div>
   <header id="header">
     <a id="brand" class="brand" href="#home" aria-label="Home">Moonfin <span>TV</span></a>
     <nav id="navigation" aria-label="Main navigation"></nav>
     <span id="account"></span>
   </header>
-  <main id="main" tabindex="-1"><div class="welcome"><p class="eyebrow">MADE FOR THE BIG SCREEN</p><h1>Your library. Your remote.</h1><p>Connecting to your server…</p></div></main>
+  <main id="main" tabindex="-1"></main>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
   <footer id="footer"><span>Arrow keys to move &nbsp; · &nbsp; OK to select &nbsp; · &nbsp; Back to return</span><button id="exit-app" type="button">Exit Moonfin</button></footer>
   <section id="player" role="dialog" aria-modal="true" aria-label="Video player" hidden>
@@ -44,12 +44,13 @@
       <p class="muted">Up: timeline · Left / Right on timeline: seek · Down: buttons · Back: stop</p>
     </div>
   </section>
-  <noscript><p class="welcome">JavaScript is needed to connect to your Jellyfin library.</p></noscript>
+  <noscript><style>#startup { display: none; }</style><p class="welcome">JavaScript is needed to connect to your Jellyfin library.</p></noscript>
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
   <script src="../platform.js"></script>
   <script src="../avplay.js"></script>
-  <script src="core.js?v=tv-progress-1"></script>
+  <script src="core.js?v=tv-grid-163"></script>
   <script src="../discovery.js"></script>
   <script src="../installed.js"></script>
-  <script src="app.js?v=tv-progress-1"></script>
+  <script src="app.js?v=tv-grid-163"></script>
 </body>
 </html>

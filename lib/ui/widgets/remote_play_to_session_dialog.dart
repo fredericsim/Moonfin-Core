@@ -27,6 +27,7 @@ Future<void> pauseLocalPlaybackForCastHandoff() async {
 Future<void> showRemotePlayToSessionDialog(
   BuildContext context, {
   required AggregatedItem item,
+  Map<String, dynamic> playerControls = const {},
   List<AggregatedItem>? queueItems,
   int? startPositionTicks,
   String? mediaSourceId,
@@ -59,6 +60,7 @@ Future<void> showRemotePlayToSessionDialog(
     await castService.playToTarget(
       picked,
       item: item,
+      playerControls: playerControls,
       queueItems: queueItems,
       startPositionTicks: startPositionTicks,
       mediaSourceId: mediaSourceId,

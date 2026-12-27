@@ -42,6 +42,8 @@ class PackageTest(unittest.TestCase):
                 self.assertIn('<base href="client/">', html)
                 self.assertLess(html.index('src="../platform.js"'), html.index('src="app.js'))
                 self.assertEqual(archive.read("client/app.js"), (ROOT / "web/tv/app.js").read_bytes())
+                self.assertIn('src="fredflix.svg"', html)
+                self.assertEqual(archive.read("client/fredflix.svg"), (ROOT / "web/tv/fredflix.svg").read_bytes())
                 for relative in ("client/core.js", "client/tv.css", "client/theme.css", "installed.js", "installed.css", "avplay.js", "discovery.js", "favicon.png", "LICENSE", "vendor/hls/hls.min.js", "vendor/hls/LICENSE", "vendor/core-js/core-js-bundle.min.js", "vendor/core-js/LICENSE"):
                     self.assertIn(relative, names)
                 self.assertFalse(any("flutter" in name or "signature" in name or name.endswith((".p12", ".pem", ".env")) for name in names))
