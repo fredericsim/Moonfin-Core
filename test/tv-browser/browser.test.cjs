@@ -110,8 +110,10 @@ function handler(req, res) {
     if (/^\/UserPlayedItems\/episode-/.test(url.pathname)) {
       if (fixture.failWatched) { json(res, {}, 503); return; }
       const id = url.pathname.split('/').at(-1);
+      // A delayed save belongs to the test that sent it, even after teardown.
+      const watched = fixture.watched ||= {};
       setTimeout(() => {
-        (fixture.watched || (fixture.watched = {}))[id] = req.method === 'POST';
+        watched[id] = req.method === 'POST';
         json(res, { Played: req.method === 'POST', PlaybackPositionTicks: 0 });
       }, fixture.watchedDelay || 0); return;
     }
@@ -8252,8 +8254,9 @@ for (const stopped of [true, false]) {
     await mockAvplay(); episodeChain();
     fixture.episodes[0] = { ...episode, UserData: { PlaybackPositionTicks: 1500000000 } };
     const cards = await seriesCards();
-    const path = stopped ? '**/Sessions/Playing/Stopped' : '**/UserPlayedItems/episode-1?**';
-    let release;
+    const watchedPath = '**/UserPlayedItems/episode-1?**';
+    const path = stopped ? '**/Sessions/Playing/Stopped' : watchedPath;
+    let release, saved;
     const gate = new Promise(resolve => { release = resolve; });
     await page.route(path, async route => { await gate; await route.continue(); }, { times: 1 });
     await cards.first().click();
@@ -8266,7 +8269,10 @@ for (const stopped of [true, false]) {
       if (stopped) await cards.first().click();
       else await page.locator('.play-actions .primary').click();
       assert.deepEqual([label, (await waitStarts(2)).body.PositionTicks], ['Play', 0]);
+      // Releasing Stopped starts a second request to save the watched flag.
+      saved = page.waitForResponse(watchedPath);
     } finally { release(); }
+    assert.equal((await saved).status(), 200);
   });
 }
 
