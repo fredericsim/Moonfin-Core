@@ -82,6 +82,8 @@ class _Factory extends Fake implements MediaServerClientFactory {
 
 class _Cast extends Fake implements CastService {
   final calls = <String>[];
+  String? sentSourceId;
+  Map<String, dynamic> sentControls = const {};
   @override
   final activeKindNotifier = ValueNotifier<CastTargetKind?>(null);
   @override
@@ -107,12 +109,15 @@ class _Cast extends Fake implements CastService {
   Future<void> playToTarget(
     CastTarget target, {
     required AggregatedItem item,
+    Map<String, dynamic> playerControls = const {},
     List<AggregatedItem>? queueItems,
     int? startPositionTicks,
     String? mediaSourceId,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
   }) async {
+    sentSourceId = mediaSourceId;
+    sentControls = playerControls;
     castItemNotifier.value = item;
     activeKindNotifier.value = target.kind;
     remotePositionNotifier.value = startPositionTicks ?? 0;
@@ -1642,6 +1647,184 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('casting a live channel leaves source discovery to the receiver', (tester) async {
+    final prefs = GetIt.instance<UserPreferences>();
+    final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
+    await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
+    final cast = GetIt.instance<CastService>() as _Cast;
+    manager.resolution = const StreamResolutionResult(
+      streamUrl: 'http://server/live',
+      mediaSourceId: 'phone-only-source',
+      liveStreamId: 'phone-tuner',
+      playMethod: StreamPlayMethod.transcode,
+    );
+    manager.queueService.setQueue([
+      const AggregatedItem(
+        id: 'channel',
+        serverId: 'server',
+        rawData: {'Id': 'channel', 'Type': 'TvChannel'},
+      ),
+    ]);
+    await mountPlayer(tester);
+    manager.state.setPosition(const Duration(seconds: 40));
+    manager.state.setPlaying(true);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.cast));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Living Room'));
+    await tester.pump();
+    expect(cast.castItemNotifier.value?.id, 'channel');
+    expect(cast.sentSourceId, isNull);
+    expect(cast.remotePositionNotifier.value, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('casting an unlisted recording stream keeps its own audio and subtitle indexes', (tester) async {
+    final prefs = GetIt.instance<UserPreferences>();
+    final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
+    await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
+    final cast = GetIt.instance<CastService>() as _Cast;
+    manager.resolution = const StreamResolutionResult(
+      streamUrl: 'http://server/recording',
+      mediaSourceId: 'Active-Stream',
+      playMethod: StreamPlayMethod.transcode,
+      mediaStreams: [
+        {'Type': 'Audio', 'Index': 5},
+        {'Type': 'Subtitle', 'Index': 8},
+      ],
+    );
+    const recording = AggregatedItem(
+      id: 'episode',
+      serverId: 'server',
+      rawData: {
+        'Id': 'episode',
+        'Type': 'Episode',
+        'Status': 'InProgress',
+        'MediaStreams': [{'Type': 'Audio', 'Index': 1}],
+        'MediaSources': [{'Id': 'library-file'}],
+      },
+    );
+    manager.queueService.setQueue([recording]);
+    await mountPlayer(tester);
+    manager.state.setDuration(const Duration(minutes: 10));
+    manager.state.setPlaying(true);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.cast));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Living Room'));
+    await tester.pump();
+
+    final sent = cast.castItemNotifier.value!;
+    expect(cast.sentSourceId, 'Active-Stream');
+    expect(MediaStreamResolver.canRetryWithoutMediaSourceId(sent, cast.sentSourceId), isTrue);
+    expect(MediaStreamResolver.resolveStaticMediaSourceId(sent, cast.sentSourceId), 'library-file');
+    expect(sent.mediaSources, recording.mediaSources);
+    expect(cast.sentControls['MediaStreams'], manager.resolution!.mediaStreams);
+    expect(cast.sentControls['RunTimeTicks'], 6000000000);
+    expect(recording.mediaSources.single, {'Id': 'library-file'});
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('casting a transcoded download keeps the server audio tracks', (tester) async {
+    final prefs = GetIt.instance<UserPreferences>();
+    final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
+    await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
+    final cast = GetIt.instance<CastService>() as _Cast;
+    manager.resolution = const StreamResolutionResult(
+      streamUrl: 'file:///downloads/movie.mp4',
+      mediaSourceId: 'original',
+      playMethod: StreamPlayMethod.directPlay,
+      isLocalMedia: true,
+      mediaStreams: [
+        {'Type': 'Subtitle', 'Index': 7, 'IsExternal': true},
+      ],
+    );
+    const tracks = [
+      {'Type': 'Audio', 'Index': 1, 'Language': 'eng'},
+      {'Type': 'Audio', 'Index': 3, 'Language': 'fra'},
+      {'Type': 'Subtitle', 'Index': 7},
+    ];
+    const movie = AggregatedItem(
+      id: 'movie',
+      serverId: 'server',
+      rawData: {
+        'Id': 'movie',
+        'Type': 'Movie',
+        'MediaStreams': tracks,
+        'MediaSources': [
+          {'Id': 'original', 'MediaStreams': tracks},
+        ],
+      },
+    );
+    manager.queueService.setQueue([movie]);
+    await mountPlayer(tester);
+    manager.state.setPlaying(true);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.cast));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Living Room'));
+    await tester.pump();
+
+    final sent = cast.castItemNotifier.value!;
+    expect(cast.sentSourceId, 'original');
+    expect(sent.mediaStreams, tracks);
+    expect(sent.mediaSources.single['MediaStreams'], tracks);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('casting refreshes only the active cut with downloaded subtitles and duration', (tester) async {
+    final prefs = GetIt.instance<UserPreferences>();
+    final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
+    await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
+    final cast = GetIt.instance<CastService>() as _Cast;
+    manager.resolution = const StreamResolutionResult(
+      streamUrl: 'http://server/extended',
+      mediaSourceId: 'extended',
+      playMethod: StreamPlayMethod.directPlay,
+      mediaStreams: [
+        {'Type': 'Audio', 'Index': 3},
+        {'Type': 'Subtitle', 'Index': 7},
+      ],
+    );
+    const movie = AggregatedItem(
+      id: 'movie',
+      serverId: 'server',
+      rawData: {
+        'Id': 'movie',
+        'Type': 'Movie',
+        'RunTimeTicks': 1200000000,
+        'MediaStreams': [{'Type': 'Audio', 'Index': 1}],
+        'MediaSources': [
+          {'Id': 'short'},
+          {
+            'Id': 'EXTENDED',
+            'RunTimeTicks': 1800000000,
+            'MediaStreams': [{'Type': 'Audio', 'Index': 3}],
+          },
+        ],
+      },
+    );
+    manager.queueService.setQueue([movie]);
+    await mountPlayer(tester);
+    manager.state.setDuration(const Duration(minutes: 10));
+    manager.state.setPlaying(true);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.cast));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Living Room'));
+    await tester.pump();
+
+    final sent = cast.castItemNotifier.value!;
+    expect(cast.sentSourceId, 'extended');
+    expect(sent.mediaSources.last['MediaStreams'], manager.resolution!.mediaStreams);
+    expect(sent.mediaSources.last['RunTimeTicks'], 6000000000);
+    expect(sent.mediaSources.first['RunTimeTicks'], movie.runTimeTicks);
+    expect(sent.mediaSources.first['MediaStreams'], movie.mediaStreams);
+    expect(movie.mediaSources.first, {'Id': 'short'});
+    expect(movie.mediaSources.last['RunTimeTicks'], 1800000000);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // Issue #1869: after a cast took over, the player's controls still drove
   // the paused copy on the phone.
   testWidgets('once cast, the controls drive the receiver', (tester) async {
@@ -1650,6 +1833,14 @@ void main() {
     final hidden = osdButtonLayout.hidden(prefs)..remove(OsdButton.cast.id);
     await prefs.set(osdButtonLayout.hiddenPreference, hidden.join(','));
     final cast = GetIt.instance<CastService>() as _Cast;
+    manager.resolution = const StreamResolutionResult(
+      streamUrl: 'http://server/extended',
+      mediaSourceId: 'extended',
+      playMethod: StreamPlayMethod.directPlay,
+      mediaStreams: [
+        {'Type': 'Audio', 'Index': 3},
+      ],
+    );
     manager.queueService.setQueue([
       const AggregatedItem(
         id: 'movie',
@@ -1668,6 +1859,8 @@ void main() {
     await tester.tap(find.text('Living Room'));
     await tester.pump();
     expect(manager.transport, ['pause'], reason: 'the phone hands off');
+    expect(cast.castItemNotifier.value?.runtime, const Duration(minutes: 10));
+    expect(cast.castItemNotifier.value?.mediaStreams.single['Index'], 3);
     manager.state.setPlaying(false);
     await tester.pumpAndSettle();
     expect(find.text('Casting to Google Cast'), findsOneWidget);

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 import 'package:playback_core/playback_core.dart' show TransportAction;
@@ -13,6 +14,8 @@ import 'cast_transport_controls.dart';
 import 'native_airplay_channel.dart';
 import 'native_cast_channel.dart';
 import 'native_dlna_channel.dart';
+
+typedef _CastVersion = ({AggregatedItem item, String? sourceId});
 
 class CastService {
   final List<CastProvider> _providers;
@@ -28,9 +31,28 @@ class CastService {
   final ValueNotifier<int> remotePositionNotifier = ValueNotifier(0);
   final ValueNotifier<double?> remoteVolumeNotifier = ValueNotifier(null);
   Timer? _remotePollTimer;
+  // Keep per-cut controls for the original handoff and the current queue item.
+  final _castControls = <String, Map<String, dynamic>>{};
+  final _queuedControls = <String, Map<String, dynamic>>{};
+  _CastVersion? _castVersion;
+  String? _remoteSourceId;
+  String? get remoteMediaSourceId => _remoteSourceId;
+  int? _remoteAudioStreamIndex;
+  int? get remoteAudioStreamIndex => _remoteAudioStreamIndex;
+
+  // The receiver can stop and replay the same item within one cast session.
+  final _trackPlayback = ValueNotifier<Object?>(null);
+  bool _receiverActive = false;
+  bool _positionPollFailed = false;
+  bool get positionPollFailed => _positionPollFailed;
+  ValueListenable<Object?> get remoteTrackContextListenable => _trackPlayback;
+  Object? get remoteTrackContext => castItemNotifier.value == null ? null : _trackPlayback.value;
+
+  ({int index, Timer timeout})? _pendingAudio;
   int _castSessionId = 0;
   int _nextPollSeq = 0;
   int _appliedPollSeq = 0;
+  int _ignoreAudioThroughPoll = 0;
 
   /// Reports a cast to its server session where the server needs it (Silo).
   late final CastSessionReporter sessionReporter = CastSessionReporter(
@@ -105,6 +127,13 @@ class CastService {
           _appliedPollSeq = 0;
           activeKindNotifier.value = null;
           activeTargetNotifier.value = null;
+          _castControls.clear();
+          _queuedControls.clear();
+          _castVersion = null;
+          _remoteSourceId = null;
+          _remoteAudioStreamIndex = null;
+          _clearPendingAudio();
+          _trackPlayback.value = null;
           castItemNotifier.value = null;
           remoteStateNotifier.value = null;
           remotePositionNotifier.value = 0;
@@ -166,27 +195,153 @@ class CastService {
     if (activeKindNotifier.value != kind) return;
     final sessionId = _castSessionId;
     final seq = ++_nextPollSeq;
+    RemotePlaybackSnapshot? snapshot;
     try {
-      final snapshot = await pollable.fetchRemoteSnapshot(kind);
-      // Discard responses from replaced sessions or older polls that
-      // arrive after a newer snapshot has already been applied.
-      if (snapshot == null ||
-          sessionId != _castSessionId ||
-          seq <= _appliedPollSeq ||
-          activeKindNotifier.value != kind) {
-        return;
+      snapshot = await pollable.fetchRemoteSnapshot(kind);
+    } catch (_) {
+      snapshot = null;
+    }
+    // A late poll must not invalidate a newer session or audio selection.
+    if (sessionId != _castSessionId ||
+        seq <= _appliedPollSeq ||
+        activeKindNotifier.value != kind) {
+      return;
+    }
+    _appliedPollSeq = seq;
+    _positionPollFailed = snapshot == null;
+    if (snapshot == null) {
+      // Another controller may have changed tracks. Keep the controls and
+      // any pending choice, but don't suppress a pick based on an old poll.
+      if (seq > _ignoreAudioThroughPoll) _remoteAudioStreamIndex = null;
+      return;
+    }
+    try {
+      final reported = snapshot.item;
+      // A local Play or Pause can update the UI before the receiver starts.
+      // Only a receiver-confirmed transition to idle invalidates the picker.
+      if (reported != null || snapshot.state != null) {
+        _receiverActive = true;
+      } else if (_receiverActive) {
+        _receiverActive = false;
+        _trackPlayback.value = null;
+        _remoteAudioStreamIndex = null;
+        _clearPendingAudio();
       }
-      _appliedPollSeq = seq;
-      if (snapshot.item != null) {
+      if (seq > _ignoreAudioThroughPoll) {
+        _remoteAudioStreamIndex = reported == null ? null : snapshot.audioStreamIndex;
+        if (_pendingAudio != null && _pendingAudio!.index == _remoteAudioStreamIndex) {
+          _clearPendingAudio();
+        }
+      }
+      if (reported != null) {
+        // A state-only poll after idle cannot confirm which cut started.
+        // Wait for the first item before enabling its track picker again.
+        final replay = _trackPlayback.value == null;
         final current = castItemNotifier.value;
-        if (current == null || snapshot.item!.id != current.id) {
-          castItemNotifier.value = snapshot.item;
+        // Preserve the receiver's spelling when sending the ID back. Only
+        // comparisons and cache keys are case insensitive.
+        final sourceId = snapshot.mediaSourceId;
+        final hasSource = sourceId != null && sourceId.isNotEmpty;
+        // Jellyfin may put the playing cut's controls only on NowPlayingItem.
+        // A list containing another cut makes those top-level fields ambiguous.
+        final confirmedControls = hasSource && reported.mediaSources.every(
+          (source) => source['Id']?.toString().toLowerCase() == sourceId.toLowerCase(),
+        ) ? _sourceControls(reported.rawData) : const <String, dynamic>{};
+        // A first confirmation can contain only an ID. Keep the sender's
+        // controls until the receiver actually changes the known version.
+        final changedVersion = hasSource &&
+            _remoteSourceId != null &&
+            sourceId.toLowerCase() != _remoteSourceId?.toLowerCase();
+        final handoff = _castVersion;
+        final isCastItem = handoff != null &&
+            handoff.item.id == reported.id &&
+            handoff.item.serverId == reported.serverId;
+        final sameTitle = current != null &&
+            reported.id == current.id &&
+            reported.serverId == current.serverId;
+        if (!sameTitle) _queuedControls.clear();
+        final controls = isCastItem ? _castControls : _queuedControls;
+        final version = isCastItem
+            ? handoff
+            : sameTitle ? (item: current, sourceId: _remoteSourceId) : null;
+        final knownSource = version?.sourceId;
+        final selected = hasSource ? sourceId : (replay ? null : knownSource);
+        final switched = knownSource != null && selected?.toLowerCase() != knownSource.toLowerCase();
+        if (switched) {
+          controls[knownSource.toLowerCase()] = _sourceControls(version!.item.rawData);
+        }
+        // A growing recording can keep its stream ID while its duration
+        // and track indexes change only on NowPlayingItem.
+        final activeRecording = hasSource && version != null &&
+            _canUseRecordingControls(version.item, reported, sourceId.toLowerCase());
+        // The switch itself may repeat an old catalog entry for the outgoing
+        // cut. Keep the player's last controls until a later poll changes them.
+        if (version != null && controls.isNotEmpty) {
+          for (final source in reported.mediaSources) {
+            final id = source['Id']?.toString().toLowerCase();
+            final saved = controls[id];
+            if (saved == null || (id == knownSource?.toLowerCase() && !(replay && !hasSource))) continue;
+            final previous = _sourceFields(version.item, id);
+            _sourceControls(source).forEach((key, value) {
+              if (!const DeepCollectionEquality().equals(value, previous[key])) {
+                saved[key] = value;
+              }
+            });
+          }
+        }
+        if (!sameTitle || changedVersion || replay) {
+          // Invalidate open pickers on a real change. Learning the first
+          // source ID for the current title keeps the same playback.
+          _trackPlayback.value = Object();
+          _clearPendingAudio();
+          _remoteAudioStreamIndex = snapshot.audioStreamIndex;
+          if (version != null) {
+            // A poll for the outgoing title can precede the first source ID.
+            // Resolve that ID against the original handoff, even after a detour.
+            _remoteSourceId = selected;
+            castItemNotifier.value = _itemForRemoteControls(
+              version.item,
+              selected,
+              receiver: reported,
+              confirmedControls: confirmedControls,
+              firstSource: knownSource == null,
+              activeRecording: activeRecording,
+              // An unidentified replay owns its reported tracks and duration,
+              // even if the previous playback also had no source ID.
+              switched: switched || (replay && !hasSource),
+              savedControls: switched ? controls[selected?.toLowerCase()] : null,
+            );
+          } else {
+            _remoteSourceId = hasSource ? sourceId : null;
+            castItemNotifier.value = _itemForRemoteControls(reported, sourceId);
+          }
         } else {
+          final firstSource = hasSource && _remoteSourceId == null;
+          final replayControls = firstSource ? controls[sourceId.toLowerCase()] : null;
+          if (hasSource) _remoteSourceId = sourceId;
+          final alternate = _isAlternateCut(current, _remoteSourceId, reported);
           final additions = <String, dynamic>{
-            for (final e in snapshot.item!.rawData.entries)
-              if (e.value != null && current.rawData[e.key] == null)
-                e.key: e.value,
+            ..._missingFields(current, reported),
+            if (firstSource && !activeRecording && replayControls == null) ..._sourceControls(reported.rawData),
+            // A partial catalog can repeat the default file's controls.
+            // Use the receiver's confirmed fields until exact source data arrives.
+            if (alternate && (firstSource || current.mediaStreams.isEmpty))
+              'MediaStreams': confirmedControls['MediaStreams'] ?? const [],
+            if (alternate && (firstSource || (current.runTimeTicks ?? 0) <= 0))
+              'RunTimeTicks': confirmedControls['RunTimeTicks'],
+            if (firstSource) ..._sourceFields(current, sourceId),
+            // Before the replay's source ID arrived, the item could describe
+            // the default file. Only confirmed updates can override another cut.
+            ...?replayControls,
+            if (replayControls != null && !alternate) ..._sourceControls(current.rawData),
+            if (activeRecording || (replayControls != null && !alternate))
+              ..._sourceControls(reported.rawData)
+            else if (replayControls != null)
+              ...confirmedControls,
+            ..._sourceFields(reported, _remoteSourceId),
           };
+          additions.removeWhere((key, value) =>
+              const DeepCollectionEquality().equals(current.rawData[key], value));
           if (additions.isNotEmpty) {
             castItemNotifier.value = AggregatedItem(
               id: current.id,
@@ -194,6 +349,17 @@ class CastService {
               rawData: {...current.rawData, ...additions},
             );
           }
+        }
+        // Keep the resolved controls for a later queue return. A later poll
+        // may contain no more than the title and source IDs.
+        final resolved = castItemNotifier.value;
+        if (knownSource == null && hasSource && resolved != null) {
+          // A queued title can arrive with its first source ID or one poll before it.
+          _rememberDefaultControls(version?.item ?? reported, resolved, sourceId, controls);
+        }
+        if (isCastItem && resolved != null &&
+            (_remoteSourceId != knownSource || !identical(resolved, handoff.item))) {
+          _castVersion = (item: resolved, sourceId: _remoteSourceId);
         }
       }
       remoteStateNotifier.value = snapshot.state;
@@ -277,9 +443,161 @@ class CastService {
     );
   }
 
+  Map<String, dynamic> _missingFields(AggregatedItem item, AggregatedItem reported) {
+    return {
+      for (final e in reported.rawData.entries)
+        if (e.value != null && item.rawData[e.key] == null) e.key: e.value,
+      if ((item.runTimeTicks ?? 0) <= 0 && (reported.runTimeTicks ?? 0) > 0)
+        'RunTimeTicks': reported.runTimeTicks,
+      if (item.mediaStreams.isEmpty && reported.mediaStreams.isNotEmpty)
+        'MediaStreams': reported.rawData['MediaStreams'],
+      if (reported.mediaSources.isNotEmpty)
+        'MediaSources': _mergedSources(item, reported),
+    };
+  }
+
+  // Cache each cut independently. A later version switch may report only its ID.
+  List<Map<String, dynamic>> _mergedSources(AggregatedItem item, AggregatedItem reported) {
+    final sources = [...item.mediaSources];
+    if (sources.isEmpty) return reported.mediaSources;
+    for (final source in reported.mediaSources) {
+      final id = source['Id']?.toString().toLowerCase();
+      if (id == null || id.isEmpty) continue;
+      final index = sources.indexWhere((s) => s['Id']?.toString().toLowerCase() == id);
+      if (index < 0) {
+        sources.add(source);
+      } else {
+        sources[index] = {...sources[index], ..._sourceControls(source)};
+      }
+    }
+    return sources;
+  }
+
+  bool _canUseRecordingControls(AggregatedItem item, AggregatedItem reported, String sourceId) {
+    bool recording(AggregatedItem entry) =>
+        entry.rawData['Status'] == 'InProgress' || entry.type == 'Recording';
+    if (!recording(item) && !recording(reported)) return false;
+    bool active(Map<String, dynamic> source) => source['Id']?.toString().toLowerCase() == sourceId;
+    // The playing item can describe a stream absent from the library, or
+    // list only its ID. Fresh fields on the exact source still win.
+    final listed = reported.mediaSources;
+    final known = item.mediaSources;
+    // The handoff can include both the library file and the active stream.
+    // A growing recording may report later track changes only on NowPlayingItem.
+    if (listed.isEmpty &&
+        (item.rawData['Status'] == 'InProgress' || reported.rawData['Status'] == 'InProgress')) {
+      return true;
+    }
+    final sources = listed.isEmpty ? known : listed;
+    if (sources.length == 1 && active(sources.single)) return true;
+    return !known.any(active) && !listed.any(active);
+  }
+
+  Map<String, dynamic> _sourceFields(AggregatedItem item, String? sourceId) {
+    if (sourceId == null || sourceId.isEmpty) return const {};
+    final id = sourceId.toLowerCase();
+    final source = item.mediaSources
+        .where((s) => s['Id']?.toString().toLowerCase() == id)
+        .firstOrNull;
+    return source == null ? const {} : _sourceControls(source);
+  }
+
+  bool _isAlternateCut(AggregatedItem item, String? sourceId, AggregatedItem? receiver) {
+    if (sourceId == null || sourceId.isEmpty) return false;
+    final first = item.mediaSources.firstOrNull ?? receiver?.mediaSources.firstOrNull;
+    final defaultId = first?['Id']?.toString().toLowerCase();
+    return defaultId != null && defaultId.isNotEmpty && defaultId != sourceId.toLowerCase();
+  }
+
+  Map<String, dynamic> _sourceControls(Map<String, dynamic> source) {
+    final streams = source['MediaStreams'];
+    final ticks = source['RunTimeTicks'];
+    return {
+      if (streams is List && streams.isNotEmpty) 'MediaStreams': streams,
+      if (ticks is num && ticks > 0) 'RunTimeTicks': ticks.toInt(),
+    };
+  }
+
+  // The mini player reads top-level fields. A player handoff can put the
+  // original cut's tracks there, even if the receiver later changes cuts.
+  AggregatedItem _itemForRemoteControls(
+    AggregatedItem item,
+    String? sourceId, {
+    AggregatedItem? receiver,
+    Map<String, dynamic> confirmedControls = const {},
+    bool firstSource = false,
+    bool activeRecording = false,
+    bool switched = false,
+    Map<String, dynamic>? savedControls,
+  }) {
+    if (receiver == null && (sourceId == null || sourceId.isEmpty)) return item;
+    // On a same-cut queue return, the resolved top-level controls can be
+    // newer than the original MediaSources. Only fresh receiver fields win.
+    final fields = receiver == null || firstSource || switched
+        ? _sourceFields(item, sourceId)
+        : const <String, dynamic>{};
+    final alternate = _isAlternateCut(item, sourceId, receiver);
+    if (receiver == null && fields.isEmpty && !alternate) return item;
+    final base = switched && receiver != null ? receiver : item;
+    return AggregatedItem(
+      id: item.id,
+      serverId: item.serverId,
+      rawData: {
+        ...base.rawData,
+        if (switched)
+          for (final key in const ['Name', 'Type', 'MediaType', 'Status'])
+            if (base.rawData[key] == null && item.rawData[key] != null)
+              key: item.rawData[key],
+        if (!switched && receiver != null) ..._missingFields(item, receiver),
+        if (switched && receiver != null && item.mediaSources.isNotEmpty)
+          'MediaSources': _mergedSources(item, receiver),
+        if (firstSource && !activeRecording && sourceId != null && receiver != null)
+          ..._sourceControls(receiver.rawData),
+        if (alternate && (receiver == null || firstSource || switched || item.mediaStreams.isEmpty))
+          'MediaStreams': confirmedControls['MediaStreams'] ?? const [],
+        if (alternate && (receiver == null || firstSource || switched || (item.runTimeTicks ?? 0) <= 0))
+          'RunTimeTicks': confirmedControls['RunTimeTicks'],
+        ...fields,
+        // The last active controls outrank older entries in the version list.
+        // Fresh fields for this exact source still take precedence.
+        ...?savedControls,
+        if (activeRecording && receiver != null) ..._sourceControls(receiver.rawData),
+        if (receiver != null) ..._sourceFields(receiver, sourceId),
+      },
+    );
+  }
+
+  void _rememberDefaultControls(
+    AggregatedItem item,
+    AggregatedItem controls,
+    String? sourceId,
+    Map<String, Map<String, dynamic>> cache,
+  ) {
+    // The library can put the default cut's controls only on the item.
+    // Save fields displaced by the alternate cut, without copying the
+    // active player's own metadata onto a different version.
+    final first = item.mediaSources.firstOrNull;
+    final defaultId = first?['Id']?.toString().toLowerCase();
+    if (first != null && defaultId != null && defaultId.isNotEmpty &&
+        sourceId != null && defaultId != sourceId.toLowerCase() && !cache.containsKey(defaultId)) {
+      final listed = _sourceControls(first);
+      // Two encodes can have identical runtimes or tracks. If the alternate
+      // supplies its own field, equality doesn't mean it inherited the default.
+      final alternate = _sourceFields(controls, sourceId);
+      final displaced = _sourceControls(item.rawData)
+        ..removeWhere((key, value) {
+          if (listed.containsKey(key)) return true;
+          if (alternate.containsKey(key)) return false;
+          return const DeepCollectionEquality().equals(value, controls.rawData[key]);
+        });
+      if (displaced.isNotEmpty) cache[defaultId] = displaced;
+    }
+  }
+
   Future<void> playToTarget(
     CastTarget target, {
     required AggregatedItem item,
+    Map<String, dynamic> playerControls = const {},
     List<AggregatedItem>? queueItems,
     int? startPositionTicks,
     String? mediaSourceId,
@@ -308,7 +626,21 @@ class CastService {
     _castSessionId++;
     _appliedPollSeq = 0;
     activeTargetNotifier.value = target;
-    castItemNotifier.value = item;
+    _trackPlayback.value = Object();
+    _receiverActive = false;
+    _positionPollFailed = false;
+    _remoteSourceId = mediaSourceId == null || mediaSourceId.isEmpty ? null : mediaSourceId;
+    _remoteAudioStreamIndex = null;
+    _clearPendingAudio();
+    // Temporary recording metadata belongs to the phone controls only.
+    // The provider resolves versions against the original library sources.
+    final controls = _itemForRemoteControls(item, mediaSourceId, confirmedControls: playerControls);
+    _castControls.clear();
+    _queuedControls.clear();
+    _rememberDefaultControls(item, controls, _remoteSourceId, _castControls);
+    // Next Up can hand off just the title. Bind its cut on first confirmation.
+    _castVersion = (item: controls, sourceId: _remoteSourceId);
+    castItemNotifier.value = controls;
     activeKindNotifier.value = target.kind;
     remoteStateNotifier.value = null;
     remotePositionNotifier.value = startPositionTicks ?? 0;
@@ -332,6 +664,33 @@ class CastService {
           positionsOnMediaTimeline: playback.positionsOnMediaTimeline,
         ),
       );
+    }
+  }
+
+  void _clearPendingAudio() {
+    _pendingAudio?.timeout.cancel();
+    _pendingAudio = null;
+  }
+
+  void _forgetUnconfirmedAudio() {
+    // The last poll may predate a successful switch, even if a later send failed.
+    _remoteAudioStreamIndex = null;
+    _clearPendingAudio();
+  }
+
+  // The receiver can report the old track while it opens a replacement stream.
+  // Suppress only repeats of the latest pick, for at most two polling intervals.
+  Future<void> selectRemoteAudio(int index, Future<void> Function() send) async {
+    if ((_pendingAudio?.index ?? _remoteAudioStreamIndex) == index) return;
+    _clearPendingAudio();
+    _ignoreAudioThroughPoll = _nextPollSeq;
+    final timeout = Timer(_remotePollInterval * 2, _forgetUnconfirmedAudio);
+    _pendingAudio = (index: index, timeout: timeout);
+    try {
+      await send();
+    } catch (_) {
+      if (_pendingAudio?.timeout == timeout) _forgetUnconfirmedAudio();
+      rethrow;
     }
   }
 
@@ -391,6 +750,13 @@ class CastService {
       _stopRemotePolling();
       activeKindNotifier.value = null;
       activeTargetNotifier.value = null;
+      _castControls.clear();
+      _queuedControls.clear();
+      _castVersion = null;
+      _remoteSourceId = null;
+      _remoteAudioStreamIndex = null;
+      _clearPendingAudio();
+      _trackPlayback.value = null;
       castItemNotifier.value = null;
       remoteStateNotifier.value = null;
       remotePositionNotifier.value = 0;
@@ -427,6 +793,7 @@ class CastService {
   }
 
   Future<void> dispose() async {
+    _clearPendingAudio();
     await sessionReporter.end();
     _stopRemotePolling();
     for (final subscription in _nativeEventSubscriptions) {
@@ -435,6 +802,7 @@ class CastService {
     _nativeEventSubscriptions.clear();
     activeKindNotifier.dispose();
     activeTargetNotifier.dispose();
+    _trackPlayback.dispose();
     castItemNotifier.dispose();
     remoteStateNotifier.dispose();
     remotePositionNotifier.dispose();

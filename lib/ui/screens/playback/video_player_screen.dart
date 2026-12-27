@@ -8496,20 +8496,76 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
 
-    final positionTicks = _state.position.inMicroseconds * 10;
+    // Live sources and their track indexes belong to this phone's tuner.
+    // Let the receiver open its own stream at the live edge.
+    final liveChannel = Destinations.isLiveTvChannelType(item.type);
+    final positionTicks = liveChannel ? 0 : _state.position.inMicroseconds * 10;
     final startIndex = _queue.currentIndex < 0 ? 0 : _queue.currentIndex;
     final queueItems = _queue.items
         .skip(startIndex)
         .whereType<AggregatedItem>()
         .toList(growable: false);
 
+    // Queue entries can omit MediaSources. Carry the active player's metadata
+    // so the phone still has the selected cut's timeline and track indexes.
+    final resolution = liveChannel ? null : _manager.currentResolution;
+    final durationTicks = _state.duration.inMicroseconds * 10;
+    final playerFields = {
+      // A transcoded download may list only local subtitle sidecars.
+      // The receiver plays the original file with its server tracks.
+      if (resolution != null &&
+          !resolution.isLocalMedia &&
+          resolution.mediaStreams.isNotEmpty)
+        'MediaStreams': resolution.mediaStreams,
+      if (durationTicks > 0) 'RunTimeTicks': durationTicks,
+    };
+    final sourceId = resolution?.mediaSourceId.toLowerCase();
+    final sources = item.mediaSources;
+    // An in-progress recording may use a temporary source. Listing it as a
+    // second file prevents native receivers from retrying the saved file.
+    final unlisted = sourceId != null && sourceId.isNotEmpty && sources.isNotEmpty &&
+        !sources.any((source) => source['Id']?.toString().toLowerCase() == sourceId);
+    final fileDuration = sources.firstOrNull?['RunTimeTicks'];
+    final fileTracks = sources.firstOrNull?['MediaStreams'];
+    final castItem = resolution == null || unlisted
+        ? item
+        : AggregatedItem(
+            id: item.id,
+            serverId: item.serverId,
+            rawData: {
+              ...item.rawData,
+              ...playerFields,
+              // Cast controls read the selected source first. Keep newly
+              // downloaded subtitles there without changing the queue.
+              if (sourceId != null && sourceId.isNotEmpty && sources.isNotEmpty)
+                'MediaSources': [
+                  for (final source in sources)
+                    if (source['Id']?.toString().toLowerCase() == sourceId)
+                      {...source, ...playerFields}
+                    else if (identical(source, sources.first))
+                      // Preserve the original file before the active player's
+                      // fields replace the top-level duration and tracks.
+                      {
+                        ...source,
+                        if ((fileDuration is! num || fileDuration <= 0) && (item.runTimeTicks ?? 0) > 0)
+                          'RunTimeTicks': item.runTimeTicks,
+                        if ((fileTracks is! List || fileTracks.isEmpty) && item.mediaStreams.isNotEmpty)
+                          'MediaStreams': item.rawData['MediaStreams'],
+                      }
+                    else
+                      source,
+                ],
+            },
+          );
     await showRemotePlayToSessionDialog(
       context,
-      item: item,
+      item: castItem,
+      playerControls: unlisted ? playerFields : const {},
       queueItems: queueItems.length > 1 ? queueItems : null,
       startPositionTicks: positionTicks,
-      audioStreamIndex: _manager.audioStreamIndex,
-      subtitleStreamIndex: _manager.subtitleStreamIndex,
+      mediaSourceId: resolution?.mediaSourceId,
+      audioStreamIndex: liveChannel ? null : _manager.audioStreamIndex,
+      subtitleStreamIndex: liveChannel ? null : _manager.subtitleStreamIndex,
     );
     await pauseLocalPlaybackForCastHandoff();
     _takeCastTransport(item);

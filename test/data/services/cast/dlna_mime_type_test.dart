@@ -206,6 +206,19 @@ void main() {
       expect(dlnaNeedsServerTrackPick(item), isFalse);
     });
 
+    test('source ID casing does not change the DLNA track decision', () {
+      for (final index in [1, 2]) {
+        expect(
+          dlnaNeedsServerTrackPick(
+            item,
+            mediaSourceId: 'MediaSource_52',
+            audioStreamIndex: index,
+          ),
+          index != 1,
+        );
+      }
+    });
+
     test('another audio track or a subtitle needs the server', () {
       expect(
         dlnaNeedsServerTrackPick(

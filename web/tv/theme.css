@@ -8,6 +8,7 @@ button:focus { background: #fff; color: #00a4dc; }
 button:hover, .button:hover { border-color: #00a4dc; }
 #header { position: fixed; left: 0; top: 0; bottom: 0; width: 280px; padding: 30px 18px; background: #0b0b0b; border: 0; overflow-y: auto; }
 .brand { display: block; font-size: 30px; margin: 0 0 24px; padding: 8px; }
+.brand-logo { display: inline-block; width: 32px; height: 32px; margin-right: 8px; vertical-align: middle; }
 .brand span { color: #00a4dc; border-color: #404040; }
 #navigation { display: block; max-width: none; white-space: normal; overflow-x: visible; }
 #navigation button { display: block; width: 100%; margin: 0 0 8px; padding: 12px 16px; text-align: left; border-color: transparent; background: transparent; }
@@ -169,4 +170,39 @@ html[data-theme="red"] .card:focus .card-subtitle { color: #404040; }
 html[data-theme="moonfin"] #timeline:focus { outline-color: #00a4dc; }
 @media (max-height: 600px) {
   .screen-episode .episode-links .episode-next-link { display: inline-block; max-width: 140px; }
+}
+
+/* Browse pages are regular wrapping grids, with document scrolling for the remote. */
+#main { overflow-anchor: none; }
+.screen-home .home-section > h2 { position: static; width: auto; height: auto; overflow: visible; clip: auto; margin: 26px 0 12px; font-size: 24px; }
+.screen-home > .muted { display: block; }
+.screen-home .cards, .screen-library .cards, .screen-search .cards,
+.media-browser .cards, .screen-episodes .cards { white-space: normal; overflow: visible; padding: 4px; margin: 0 -10px; }
+.screen-home .card, .screen-library .card, .screen-search .card,
+.media-browser .card, .screen-episodes .card { width: 11.11%; min-width: 0; padding: 6px; margin-bottom: 10px; }
+.screen-home .cards .poster, .screen-library .cards .poster, .screen-search .cards .poster,
+.media-browser .cards .poster, .screen-episodes .cards .poster { width: 100%; max-width: none; height: 0; min-height: 0; max-height: none; padding-top: 150%; margin: 0; }
+.screen-search .episode-gallery .card,
+.media-browser .episode-gallery .card, .screen-episodes .episode-gallery .card { width: 16.66%; }
+.screen-home .episode-gallery .poster, .screen-search .episode-gallery .poster,
+.media-browser .episode-gallery .poster, .screen-episodes .episode-gallery .poster { padding-top: 56.25%; }
+.season-buttons { margin: 12px 0 16px; }
+.season-buttons button { margin: 0 8px 8px 0; padding: 8px 14px; }
+.season-buttons button[aria-pressed="true"] { background: #e50914; color: #fff; border-color: #e50914; }
+html[data-theme="moonfin"] .season-buttons button[aria-pressed="true"] { background: #00a4dc; border-color: #00a4dc; }
+.episode-list { min-height: 240px; }
+.episode-list[aria-busy="true"] .cards { opacity: .55; }
+.cards .card-title { font-size: 19px; }
+.cards .card-subtitle { font-size: 15px; }
+@media (max-width: 1280px) {
+  .screen-home .card, .screen-library .card, .screen-search .card,
+  .media-browser .card, .screen-episodes .card { width: 14.28%; }
+  .screen-search .episode-gallery .card,
+  .media-browser .episode-gallery .card, .screen-episodes .episode-gallery .card { width: 20%; }
+}
+@media (max-width: 1000px) {
+  .screen-home .card, .screen-library .card, .screen-search .card,
+  .media-browser .card, .screen-episodes .card { width: 16.66%; }
+  .screen-search .episode-gallery .card,
+  .media-browser .episode-gallery .card, .screen-episodes .episode-gallery .card { width: 25%; }
 }

@@ -13,11 +13,19 @@ class RemotePlaybackSnapshot {
   /// The item currently playing on the receiver, when reported.
   final AggregatedItem? item;
 
+  /// The receiver's active media version, if reported separately from the item.
+  final String? mediaSourceId;
+
+  /// Includes the decoder's default when the sender didn't choose a track.
+  final int? audioStreamIndex;
+
   const RemotePlaybackSnapshot({
     this.state,
     this.positionTicks = 0,
     this.volume,
     this.item,
+    this.mediaSourceId,
+    this.audioStreamIndex,
   });
 }
 

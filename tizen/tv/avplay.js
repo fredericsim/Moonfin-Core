@@ -8,6 +8,9 @@
     var busy = false, opened = false, needsClose = false, queuedOpen = null, awaitingClock = false;
     var control = { active: false, paused: true, duration: NaN, error: null, networkState: 0, readyState: 0 };
     control.isBusy = function () { return busy; };
+    // Keep the requested state through prepare, seek and error callbacks. The
+    // decoder's physical pause state can lag until the operation completes.
+    control.isPauseRequested = function () { return !wantsPlay; };
     function emit(type) {
       var event = document.createEvent('Event'); event.initEvent(type, false, false); video.dispatchEvent(event);
     }
@@ -25,9 +28,13 @@
           api.seekTo(Math.round(target * 1000), function () {
             busy = false;
             if (current !== ticket || !control.active) { drain(); return; }
-            seconds = target; seekPending = false; emit('seeked'); emit('timeupdate');
-            if (nextSeek !== null && Math.abs(nextSeek - seconds) > 0.1) { run(); }
-            else { nextSeek = null; if (wantsPlay && control.paused) { control.play(); } else if (!wantsPlay) { control.pause(); } }
+            seconds = target;
+            if (nextSeek !== null && Math.abs(nextSeek - seconds) > 0.1) { run(); return; }
+            nextSeek = null; seekPending = false;
+            // Seek completion can trigger the first session report. Apply a deferred Pause first.
+            if (!wantsPlay) { control.pause(); }
+            emit('seeked'); emit('timeupdate');
+            if (wantsPlay && control.paused) { control.play(); }
           }, function () {
             busy = false;
             if (current !== ticket || !control.active) { drain(); return; }
@@ -52,20 +59,20 @@
     };
     control.pause = function () {
       wantsPlay = false;
-      if (!control.active) { return; }
-      if (control.active && ready && !control.paused && !busy) {
+      if (!control.active || (seekPending && !control.paused)) { return; }
+      if (ready && !control.paused && !busy) {
         try { api.pause(); control.paused = true; } catch (ignore) {}
       }
       // Pause intent cancels the startup watchdog even while prepare/seek is
       // pending. Defer the native call until its callback permits API calls.
       emit('pause');
     };
-    control.open = function (url) {
-      control.close(); control.active = true; control.error = null; seconds = 0;
+    control.open = function (url, paused, autoplay) {
+      control.close(); wantsPlay = !paused; control.active = true; control.error = null; seconds = 0;
       control.duration = NaN; control.networkState = 2; control.readyState = 0;
       control.bufferedPercent = 0; control.lastBufferProgress = 0;
       surface.hidden = false; video.hidden = true;
-      queuedOpen = { url: url, current: ticket }; drain();
+      queuedOpen = { url: url, current: ticket, autoplay: autoplay }; drain();
     };
     // AVPlay forbids other API calls during prepare/seek. Delay cleanup and
     // replacement opens until their callback, even when Back has hidden the UI.
@@ -84,11 +91,12 @@
         try { api.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX'); } catch (ignore) {}
         // Selected subtitles are burned by Jellyfin; suppress native auto-selection.
         try { api.setSilentSubtitle(true); } catch (ignore) {}
-        // Defaults can wait for 10 seconds of data and a 20-second timeout.
-        // Four seconds is Samsung's documented minimum; keep firmware guards.
-        try { api.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', 4); } catch (ignore) {}
-        try { api.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', 4); } catch (ignore) {}
-        try { api.setTimeoutForBuffering(5); } catch (ignore) {}
+        // Give automatically started episodes more buffered video before the
+        // first frame and after a stall. Keep direct starts responsive.
+        var secondsToBuffer = request.autoplay ? 8 : 4;
+        try { api.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', secondsToBuffer); } catch (ignore) {}
+        try { api.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', secondsToBuffer); } catch (ignore) {}
+        try { api.setTimeoutForBuffering(request.autoplay ? 10 : 5); } catch (ignore) {}
         api.setListener({
           onbufferingstart: function () {
             if (current === ticket && control.active) {

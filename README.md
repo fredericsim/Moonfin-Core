@@ -216,6 +216,7 @@ The deeper reference material lives in the [Wiki](https://github.com/Moonfin-Cli
 | Page | What it covers |
 |------|----------------|
 | [TV Browser](docs/tv-browser.md) | The lightweight Jellyfin client for TV browsers, phone sign-in, remote controls, deployment and compatibility testing |
+| [Samsung TV installer](installers/samsung/README.md) | Prebuilt `.wgt` for Apps2Samsung, checksum and rebuild instructions |
 | [Features](https://github.com/Moonfin-Client/Moonfin-Core/wiki/Features) | The full feature list, section by section |
 | [Playback and Codecs](https://github.com/Moonfin-Client/Moonfin-Core/wiki/Playback-and-Codecs) | The backend per platform, the codec table, HDR, and audio passthrough |
 | [Downloads](https://github.com/Moonfin-Client/Moonfin-Core/wiki/Downloads) | Original and transcoded downloads, quality presets, and storage paths |
