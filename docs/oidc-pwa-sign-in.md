@@ -22,18 +22,15 @@ app-switch instructions when Safari remains open.
 
 ## Server requirement
 
-The OIDC plugin must advertise `PwaHandoff: true` and `PwaHandoffVersion: 2`
-in `/sso/OIDC/Providers`. Fredflix
-owns this plugin build. Its companion patch is
-`oidc/patches/pwa-sign-in-handoff.patch`, applied after the existing Google
-discovery patch by `scripts/build-oidc-plugin.sh`; the resulting plugin version
-is **1.1.0.3**. Both changes are required to enable this flow. An older plugin
-continues to use the existing current-tab web sign-in.
+Moonfin checks each provider in `/sso/OIDC/Providers` for `PwaHandoff: true`
+and an integer `PwaHandoffVersion` of at least 2. Otherwise, sign-in stays in
+the current tab.
 
-The companion patch is prepared in the workspace's local Fredflix checkout at
-`.context/fredflix-deployment`. No live server is changed by building either
-repository. Installing a Jellyfin plugin requires a separately planned deployment
-and may require restarting Jellyfin.
+Homelab maintains the [OIDC plugin catalog and build](https://github.com/fredericsim/homelab/tree/main/ugreen-nas/services/caddy)
+and documents [Jellyfin authentication](https://github.com/fredericsim/homelab/blob/main/ugreen-nas/services/jellyfin/README.md#google-oidc-authentication).
+The catalog's **1.1.0.1** build includes the Google discovery patch. The
+**1.1.0.3** handoff build used in local testing is absent from that catalog.
+Deploying the Moonfin web bundle leaves the installed Jellyfin plugin unchanged.
 
 ## Protocol
 
@@ -172,7 +169,7 @@ Observed local results:
 - An earlier prototype passed a complete release web build with WebAssembly
   and JavaScript fallback. Protocol version 2 is covered by the current targeted
   Flutter tests and the pinned server build.
-- Fredflix's pinned Docker build passed **541 unit tests and 122 integration
+- The local handoff plugin build passed **541 unit tests and 122 integration
   tests**, then produced and verified `oidc-auth-1.1.0.3.zip` and its catalog checksum.
 - An earlier installed iOS 26.2 simulator prototype completed the code-free flow with the local
   account-picker fixture. System Safari stayed open after approval; switching

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# NAS deployment belongs to Fredflix; do not maintain a second deployer here.
+# Homelab owns NAS deployment. Keep this entry point informational.
 cat >&2 <<'EOF'
 This deployer is retired. No deployment was performed.
-Use the tracked Fredflix deployment wrapper on the NAS:
+On the NAS, preview the release from Homelab. Always specify moonfin.
+Omitting the target selects the media pool.
 
-  cd /volume1/docker/fredflix
-  ./deploy-nas.sh
+  cd /volume2/docker/homelab && ./deploy-nas.sh moonfin --dry-run
 
-For validation without replacing the frontend, use ./deploy-nas.sh --dry-run.
-See the Fredflix README and the homelab Jellyfin runbook for host configuration.
+After a successful preview, run this to install the release.
+
+  cd /volume2/docker/homelab && ./deploy-nas.sh moonfin
+
+See ugreen-nas/services/moonfin/README.md in Homelab for verification and rollback.
 EOF
 exit 1

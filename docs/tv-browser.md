@@ -236,10 +236,14 @@ need reloading; look for the diagnostics version in the error block to confirm.
 
 ## Building and deploying
 
-The existing `flutter build web` copies `web/tv/` and `web/tv-router.js` into its
-output, even though the TV client does not run Flutter. `build-web-plugin.sh` syncs
-those assets with the rest of the frontend. Use the existing Fredflix NAS deployment
-workflow to publish; no separate Sites project or hosting is required.
+The web build includes `web/tv/` and `web/tv-router.js` alongside the Flutter
+frontend. For local plugin builds, `build-web-plugin.sh` syncs these assets
+with the rest of the frontend.
+
+On the NAS, follow the [Homelab deployment steps](../README.md#deploying-this-fork-to-moonbase)
+to update the TV browser and PWA together. After deployment, reload
+`/Moonfin/Web/tv/index.html`. The [installed Samsung app](samsung-tv-install.md#install-or-update-with-apps2samsung)
+bundles its own copy of the TV client and requires a separate update.
 
 For a local UI preview:
 

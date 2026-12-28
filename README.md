@@ -175,25 +175,32 @@ configuration takes precedence. The web bundle workflow exposes the same
 choice as `show_loading_logo` (off by default). Existing loading-animation
 preferences are kept and the logo remains available when the flag is enabled.
 
-NAS deployment is owned by [Fredflix](https://github.com/fredericsim/fredflix),
-which downloads this fork's published bundle. After the release is published,
-run the tracked wrapper from the persistent Fredflix checkout on the NAS:
+Publishing a [web release](https://github.com/fredericsim/Moonfin-Core/releases)
+leaves the live site unchanged. To update the PWA and TV browser, run the
+following on the NAS from the Homelab checkout. **Always specify `moonfin`.**
+Omitting the target selects the media pool.
 
 ```bash
-cd /volume1/docker/fredflix
-./deploy-nas.sh
+cd /volume2/docker/homelab &&
+./deploy-nas.sh moonfin --dry-run &&
+./deploy-nas.sh moonfin
 ```
 
-The wrapper updates Fredflix from `origin/main` and uses its configured Jellyfin
-container and deployment checks. Use `./deploy-nas.sh --dry-run` to validate a
-release first. No Moonfin source checkout, Flutter installation, downloaded shell
-script, or manual edit on the NAS is needed.
+The wrapper updates a clean Homelab `main` checkout. To validate the newest
+`moonfin-web-<commit>` release without replacing the frontend, run only
+`cd /volume2/docker/homelab && ./deploy-nas.sh moonfin --dry-run`.
 
-The old `scripts/deploy-moonbase-web.sh` has been retired and exits without
-changing files. Do not download and run old copies from previous releases.
-Host settings and recovery procedures live in the
-[homelab Jellyfin runbook](https://github.com/fredericsim/homelab/tree/main/ugreen-nas/jellyfin);
-Fredflix's README documents release selection, backups, and rollback.
+During installation, Homelab backs up the current frontend, installs the
+bundle without restarting Jellyfin, and verifies the public build manifest.
+Reload the web client after verification. The [Samsung app](installers/samsung/README.md)
+updates separately through Apps2Samsung.
+
+See the [Homelab Moonfin runbook](https://github.com/fredericsim/homelab/blob/main/ugreen-nas/services/moonfin/README.md)
+for release selection, verification and rollback, and the
+[Jellyfin runbook](https://github.com/fredericsim/homelab/blob/main/ugreen-nas/services/jellyfin/README.md)
+for server settings. Fredflix remains the running Compose project. Homelab
+owns deployment. This repository's retired `scripts/deploy-moonbase-web.sh`
+only prints guidance and exits.
 
 Click-by-click steps for every platform are on [Installation](https://github.com/Moonfin-Client/Moonfin-Core/wiki/Installation), and [Getting Started](https://github.com/Moonfin-Client/Moonfin-Core/wiki/Getting-Started) covers connecting to your server for the first time.
 
