@@ -1,7 +1,21 @@
 # Samsung TV installer
 
 Select [Moonfin-TV.wgt](Moonfin-TV.wgt) in Apps2Samsung to sign and install
-**Moonfin TV 0.2.172** over the existing app using its existing signing certificate.
+**Moonfin TV 0.2.178** over the existing app using its existing signing certificate.
+
+Home refreshes the background when a title disappears and preserves your
+scroll position when a card stays partly visible. If the selected card
+disappears, the remote selects a visible replacement as soon as one is available.
+
+Home keeps your scroll position even when no card is selected or a card
+is near the screen edge. Closing the exit dialog restores your selection.
+Continue watching keeps rewatches available when the library reports a
+shorter runtime than the video.
+
+When the app wakes on Home, Continue watching and Up next refresh
+without reloading the rest of the page. Finished episodes stay out of Up next.
+
+Both Samsung app themes use a pure black background.
 
 The TV preserves your resume position if you skip a title
 before it starts and stop while the next one loads. During a skip,

@@ -50,8 +50,10 @@ login wall. Google sign-in is not added to other clients by this frontend.
 ## Browsing and remote controls
 
 Home shows Continue watching, Up next, recent movies and recent series together,
-with regular wrapping card grids. An empty section does not hide the titles in
-other sections. Libraries and search use the same grids and vertical scrolling.
+with regular wrapping card grids. When you return to the tab, Continue watching
+and Up next refresh in place. Finished episodes with a saved rewatch position
+remain available in Continue watching. An empty section does not hide the
+titles in other sections. Libraries and search use the same grids and vertical scrolling.
 Large categories and episode lists load 24 items at a time and append the next
 batch as remote focus approaches the end or the viewer scrolls down. If you
 press Down before the next row arrives, the cursor waits on the current card,
