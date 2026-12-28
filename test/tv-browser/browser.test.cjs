@@ -1532,6 +1532,8 @@ for (const [client, open, native] of [['browser', openLogin, false], ['installed
     await login(true, open); await page.getByRole('button', { name: series.Name, exact: true }).click();
     await page.getByRole('button', { name: `${series.Name} · Episode 1`, exact: true }).waitFor();
     assert.equal(await page.locator('.episode-list .card').count(), 8);
+    assert.equal(await page.locator('.detail-hero').evaluate(node => getComputedStyle(node).backgroundColor),
+      native ? 'rgb(0, 0, 0)' : 'rgb(27, 27, 27)');
     assert.equal(await page.getByRole('button', { name: 'Choose episode', exact: true }).count(), 0);
     assert.equal(await page.getByRole('group', { name: 'Title sections', exact: true }).count(), 0);
     assert.equal(await page.getByLabel('Season', { exact: true }).count(), 0);
@@ -3209,6 +3211,254 @@ for (const viewport of [{width: 960, height: 540}, {width: 1280, height: 648}, {
     await page.screenshot({path:path.join(root, `.context/tv-grid-library-${viewport.width}.png`)});
   });
 }
+async function setHomeHidden(hidden) {
+  await page.evaluate(hidden => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+test('waking the Samsung app refreshes Home from episode 8 to 13 without moving the library cursor', async () => {
+  await mockTizen();
+  fixture.episodeCount = 13;
+  fixture.watched = {};
+  for (let i = 1; i <= 7; i++) fixture.watched['episode-' + i] = true;
+  await login(true, openPackagedLogin);
+  const shelves = ['Continue watching', 'Up next'];
+  const card = (shelf, n) => page.locator(`[data-shelf="${shelf}"] [data-focus-key="episode-${n}"]`);
+  for (const shelf of shelves) await card(shelf, 8).waitFor();
+  const cursor = page.locator('[data-shelf="Recently added movies"] .card').nth(2);
+  await cursor.focus();
+  const original = await cursor.elementHandle();
+  await setHomeHidden(true);
+  for (let i = 8; i <= 12; i++) fixture.watched['episode-' + i] = true;
+  await setHomeHidden(false);
+  for (const shelf of shelves) {
+    await card(shelf, 13).waitFor();
+    assert.equal(await card(shelf, 8).count(), 0);
+  }
+  assert.equal(await original.evaluate(node => node === document.activeElement), true);
+});
+
+test('Home hides finished episodes supplied by the server but keeps a resumable rewatch', async () => {
+  await mockTizen();
+  const finished = { ...episode, UserData: { Played: true, PlaybackPositionTicks: 0 } };
+  const rewatch = { ...episode, Id: 'rewatch', UserData: { Played: true, PlaybackPositionTicks: 450000000 } };
+  const current = { ...episode, Id: 'episode-13', IndexNumber: 13 };
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [finished, rewatch] } }));
+  await page.route('**/Shows/NextUp?**', route => route.fulfill({ json: { Items: [finished, rewatch, current] } }));
+  await login(true, openPackagedLogin);
+  await page.locator('[data-shelf="Continue watching"] [data-focus-key="rewatch"] .progress').waitFor();
+  await page.locator('[data-shelf="Up next"] [data-focus-key="episode-13"]').waitFor();
+  assert.equal(await page.locator('.home-section [data-focus-key="episode-1"]').count(), 0);
+  assert.equal(await page.locator('[data-shelf="Up next"] .card').count(), 1);
+});
+
+test('Home keeps a rewatch beyond the library runtime until playback confirms the duration', async () => {
+  await mockAvplay();
+  const rewatch = { ...episode, RunTimeTicks: 1200000000,
+    MediaSources: [{ ...movie.MediaSources[0], RunTimeTicks: 1200000000 }],
+    UserData: { Played: true, PlaybackPositionTicks: 1500000000 } };
+  fixture.episodes = [rewatch];
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [rewatch, movie] } }));
+  await page.route('**/Items/episode-1/PlaybackInfo', route => route.fulfill({ json: {
+    MediaSources: [{ Id: 'source', RunTimeTicks: 1800000000, SupportsDirectPlay: true }]
+  } }));
+  await login(true, openPackagedLogin);
+  const shelf = page.locator('[data-shelf="Continue watching"]');
+  await shelf.locator('.card').first().waitFor();
+  assert.equal(await shelf.locator('.episode-card').count(), 1);
+  await shelf.locator('.episode-card').click();
+  assert.equal((await waitStarts(1)).body.PositionTicks, 1500000000);
+});
+
+test('Home refresh preserves manual scrolling past the focused watch card', async () => {
+  fixture.recentCount = 24;
+  await login();
+  await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+  const cursor = page.locator('[data-shelf="Continue watching"] [data-focus-key="movie-1"]');
+  await cursor.focus();
+  const scroll = await page.evaluate(() => {
+    // Older TV browsers ignore focus options.
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function () { focus.call(this); };
+    window.scrollTo(0, 1200);
+    return window.scrollY;
+  });
+  assert.ok(await cursor.evaluate(node => node.getBoundingClientRect().bottom < 0));
+  await setHomeHidden(true);
+  const other = { ...movie, Id: 'another-movie' };
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [other, movie] } }));
+  await setHomeHidden(false);
+  await page.locator('[data-shelf="Continue watching"] .card:nth-child(2):focus').waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), scroll);
+});
+
+for (const atEdge of [false, true]) {
+  test('Home refresh preserves scroll ' + (atEdge ? 'with a card near the viewport edge' : 'after clicking a section heading'), async () => {
+    await page.setViewportSize({ width: 1280, height: 620 });
+    fixture.recentCount = 24;
+    await login();
+    await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+    const card = page.locator('[data-shelf="Up next"] .card').first();
+    if (atEdge) {
+      await card.focus();
+      await card.evaluate(node => window.scrollBy(0, Math.ceil(node.getBoundingClientRect().bottom - innerHeight) + 7));
+      assert.ok(await card.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.bottom > innerHeight - 30;
+      }));
+    } else {
+      await page.getByRole('heading', { name: 'Recently added series' }).click();
+      assert.ok(await page.evaluate(() => document.activeElement.id === 'main'));
+    }
+    const scroll = await page.evaluate(() => window.pageYOffset);
+    assert.ok(scroll > 0);
+    await setHomeHidden(true);
+    fixture.episodes = [{ ...episode, Name: 'Updated title' }];
+    await setHomeHidden(false);
+    for (const shelf of ['Continue watching', 'Up next']) {
+      await page.locator(`[data-shelf="${shelf}"] .card`).filter({ hasText: 'Updated title' }).waitFor();
+    }
+    assert.equal(await page.evaluate(() => window.pageYOffset), scroll);
+    if (atEdge) {
+      assert.ok(await card.evaluate(node => document.activeElement === node));
+      await page.keyboard.press('ArrowDown');
+      assert.ok(await page.evaluate(() => {
+        const selected = document.activeElement;
+        return selected.closest('[data-shelf="Recently added movies"]') && selected.getBoundingClientRect().bottom <= innerHeight;
+      }));
+    } else {
+      assert.ok(await page.evaluate(() => document.activeElement.id === 'main'));
+    }
+  });
+}
+
+test('Home refresh preserves a partially visible card after manual scrolling', async () => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  fixture.recentCount = 24;
+  await login();
+  await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+  const card = page.locator('[data-shelf="Up next"] .card').first();
+  await card.focus();
+  const scroll = await card.evaluate(node => {
+    window.scrollBy(0, Math.ceil(node.getBoundingClientRect().top) + 40);
+    return window.pageYOffset;
+  });
+  assert.ok(await card.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.top < 0 && rect.bottom > 0;
+  }));
+  await setHomeHidden(true);
+  fixture.episodes = [{ ...episode, Name: 'Updated title' }];
+  await setHomeHidden(false);
+  await card.filter({ hasText: 'Updated title' }).waitFor();
+  assert.ok(await card.evaluate(node => node === document.activeElement));
+  assert.equal(await page.evaluate(() => window.pageYOffset), scroll);
+});
+
+test('Home refresh keeps the remote on a visible card when Up next disappears', async () => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await mockTizen();
+  const items = Array.from({ length: 12 }, (_, i) => ({ ...movie, Id: 'resume-' + i }));
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: items } }));
+  await login(true, openPackagedLogin);
+  await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+  await page.locator('[data-shelf="Continue watching"] .card').first().focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.locator('[data-shelf="Up next"] .card:focus').waitFor();
+  await setHomeHidden(true);
+  fixture.watched = { [episode.Id]: true };
+  await setHomeHidden(false);
+  await page.locator('[data-shelf="Up next"][hidden]').waitFor({ state: 'attached' });
+  assert.ok(await page.evaluate(() => {
+    const node = document.activeElement, rect = node.getBoundingClientRect();
+    return node.matches('main .card') && rect.top >= -1 && rect.bottom <= innerHeight + 1;
+  }));
+});
+
+test('Home refresh keeps a selected title in view when it moves to an earlier row', async () => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  const items = Array.from({ length: 12 }, (_, i) => ({ ...movie, Id: 'resume-' + i }));
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: items } }));
+  await login();
+  await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+  const selected = page.locator('[data-focus-key="resume-11"]');
+  await selected.evaluate(node => { node.focus(); node.scrollIntoView({ block: 'start' }); });
+  await setHomeHidden(true);
+  items.reverse();
+  await setHomeHidden(false);
+  await page.locator('[data-focus-key="resume-11"]:first-child').waitFor();
+  assert.ok(await selected.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return node === document.activeElement && rect.top >= -1 && rect.bottom <= innerHeight + 1;
+  }));
+});
+
+test('Home refresh recovers remote focus when the watch sections are briefly empty', async () => {
+  await mockTizen();
+  fixture.watched = { [episode.Id]: true };
+  await page.route('**/Users/viewer/Items?**', route => route.fulfill({ json: { Items: [] } }));
+  await login(true, openPackagedLogin);
+  await page.waitForFunction(() => document.querySelectorAll('main [data-shelf][hidden]').length === 3);
+  await page.locator('[data-shelf="Continue watching"] .card').focus();
+  await setHomeHidden(true);
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [] } }));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/Shows/NextUp?**', async route => {
+    await pending;
+    await route.fulfill({ json: { Items: [episode, { ...episode, Id: 'another' }] } });
+  });
+  try {
+    await setHomeHidden(false);
+    await page.locator('[data-shelf="Continue watching"][hidden]').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('main .card').count(), 0);
+  } finally { release(); }
+  const cards = page.locator('[data-shelf="Up next"] .card');
+  await cards.first().waitFor();
+  assert.ok(await cards.first().evaluate(node => document.activeElement === node));
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await cards.last().evaluate(node => document.activeElement === node));
+});
+
+test('Home refresh behind the Samsung exit dialog restores the selected watch card', async () => {
+  await mockTizen();
+  await login(true, openPackagedLogin);
+  const cursor = page.locator('[data-shelf="Up next"] [data-focus-key="episode-1"]');
+  await cursor.focus();
+  await samsungBack();
+  const cancel = page.getByRole('button', { name: 'Keep watching' });
+  await cancel.waitFor();
+  await setHomeHidden(true);
+  await page.route('**/Shows/NextUp?**', route => route.fulfill({ json: { Items: [
+    { ...episode, Id: 'other', SeriesId: 'other-series' }, episode
+  ] } }));
+  await setHomeHidden(false);
+  await page.locator('[data-shelf="Up next"] .card').nth(1).waitFor();
+  assert.equal(await cancel.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await cancel.waitFor({ state: 'detached' });
+  assert.equal(await cursor.evaluate(node => node === document.activeElement), true);
+});
+
+test('returning to TV browser Home keeps focus on a reordered watch card and reveals a new Up next', async () => {
+  fixture.watched = { [episode.Id]: true };
+  await login();
+  const next = page.locator('[data-shelf="Up next"]');
+  await page.locator('[data-shelf="Up next"][hidden]').waitFor({ state: 'attached' });
+  const cursor = page.locator('[data-shelf="Continue watching"] [data-focus-key="movie-1"]');
+  await cursor.focus();
+  await setHomeHidden(true);
+  fixture.watched[episode.Id] = false;
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [episode, movie] } }));
+  await setHomeHidden(false);
+  await next.locator('.card').waitFor();
+  await page.locator('[data-shelf="Continue watching"] .card:nth-child(2):focus').waitFor();
+  assert.equal(await cursor.evaluate(node => node === document.activeElement), true);
+});
+
 test('Home shows populated sections when Continue watching is empty', async () => {
   await page.route('**/Users/viewer/Items/Resume?*', route => route.fulfill({json:{Items:[],TotalRecordCount:0}}));
   await page.setViewportSize({width:1280,height:720}); await login();
@@ -3600,8 +3850,8 @@ test('the installed Moonfin layout fits TV resolutions and captures an app previ
   for (const width of [1920, 1280]) {
     await page.setViewportSize({ width, height: width === 1920 ? 1080 : 720 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(20, 20, 20)');
-    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('header')).backgroundColor), 'rgb(11, 11, 11)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(0, 0, 0)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('header')).backgroundColor), 'rgb(0, 0, 0)');
     assert.equal(await page.getByRole('button', { name: 'Favorites', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Settings', exact: true }).isVisible(), true);
     if (width === 1920) await page.screenshot({ path: path.join(root, '.context/installed-tv-preview.png'), fullPage: false });
@@ -3877,27 +4127,29 @@ test('Red theme commits through the TV remote, persists across launches, and can
   await page.getByRole('heading', { name: 'What are we watching?' }).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'red');
   assert.equal(await page.locator('.progress').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(229, 9, 20)');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(20, 20, 20)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(0, 0, 0)');
   await page.screenshot({ path: path.join(root, '.context/red-tv-preview.png'), fullPage: false });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('App theme', { exact: true }).selectOption('moonfin');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'moonfin');
   await page.reload(); await page.getByRole('heading', { name: 'What are we watching?' }).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'moonfin');
+  assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(0, 0, 0)');
   assert.deepEqual(fixture.pageErrors || [], []);
 });
 
 for (const [entry, open] of [['TV browser', openLogin], ['installed TV app', openPackagedLogin]]) {
-  test(entry + ' defaults to Red with a near-black background', async () => {
+  const installed = open === openPackagedLogin;
+  test(entry + ' defaults to Red with a ' + (installed ? 'black' : 'near-black') + ' background', async () => {
     await mockTizen();
     await login(true, open);
     await page.getByRole('button', { name: 'Movies', exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(20, 20, 20)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), installed ? 'rgb(0, 0, 0)' : 'rgb(20, 20, 20)');
     assert.equal(await page.locator('.progress').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(229, 9, 20)');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'red');
     await page.waitForFunction(() => document.querySelector('.brand-logo').naturalWidth > 0);
     assert.equal(await page.locator('#header').evaluate(node => getComputedStyle(node).position), 'fixed');
-    assert.equal(await page.locator('#header').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(11, 11, 11)');
+    assert.equal(await page.locator('#header').evaluate(node => getComputedStyle(node).backgroundColor), installed ? 'rgb(0, 0, 0)' : 'rgb(11, 11, 11)');
     assert.equal(await page.getByRole('button', { name: 'Home', exact: true }).getAttribute('aria-current'), 'page');
     await page.getByRole('button', { name: 'Home', exact: true }).focus();
     assert.deepEqual(await page.getByRole('button', { name: 'Home', exact: true }).evaluate(node => ({ foreground: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor })), { foreground: 'rgb(20, 20, 20)', background: 'rgb(255, 255, 255)' });
@@ -3939,7 +4191,8 @@ for (const entry of ['browser', 'installed']) {
     assert.ok(layout.height <= 440);
     assert.equal(layout.pointer, 'none');
     assert.equal(await image.evaluate(node => getComputedStyle(node).filter), 'none');
-    assert.equal(await page.locator('.ambient-bottom').evaluate(node => getComputedStyle(node).backgroundImage.includes('linear-gradient')), true);
+    const fade = await page.locator('.ambient-bottom').evaluate(node => getComputedStyle(node).backgroundImage);
+    assert.ok(fade.includes(entry === 'installed' ? 'rgb(0, 0, 0)' : 'rgb(20, 20, 20)'));
     await page.getByRole('heading', { name: 'Recently added series', exact: true }).click();
     const seriesCard = page.getByRole('button', { name: 'The Long Way Home', exact: true });
     await seriesCard.focus();
@@ -3953,6 +4206,37 @@ for (const entry of ['browser', 'installed']) {
     assert.deepEqual(fixture.pageErrors || [], []);
   });
 }
+
+test('Home refresh replaces removed episode artwork without moving sidebar focus', async () => {
+  await mockTizen();
+  fixture.episodeCount = 2;
+  await login(true, openPackagedLogin);
+  await page.waitForFunction(() => document.querySelectorAll('main .cards').length === 4);
+  await page.locator('[data-shelf="Up next"] .card').focus();
+  await page.locator('.home-ambient img[src*="/Items/episode-1/"]').waitFor();
+  const sidebar = page.locator('#navigation button').first();
+  await sidebar.focus();
+  await setHomeHidden(true);
+  fixture.watched = { [episode.Id]: true };
+  await setHomeHidden(false);
+  await page.locator('[data-shelf="Up next"] [data-focus-key="episode-2"]').waitFor();
+  await page.locator('.home-ambient img[src*="/Items/episode-2/"]').waitFor();
+  assert.ok(await sidebar.evaluate(node => node === document.activeElement));
+});
+
+test('Home refresh clears the artwork when the last title disappears', async () => {
+  await page.route('**/Users/viewer/Items?**', route => route.fulfill({ json: { Items: [] } }));
+  await login();
+  await page.locator('[data-shelf="Up next"] .card').focus();
+  await page.locator('.home-ambient img[src*="/Items/episode-1/"]').waitFor();
+  await setHomeHidden(true);
+  fixture.watched = { [episode.Id]: true };
+  await page.route('**/Users/viewer/Items/Resume?**', route => route.fulfill({ json: { Items: [] } }));
+  await setHomeHidden(false);
+  await page.getByText('No titles are available in your library yet.').waitFor();
+  assert.ok(await page.locator('.home-ambient').isHidden());
+  assert.equal(await page.locator('.home-ambient img').count(), 0);
+});
 
 test('unavailable decorative artwork leaves Home usable without a playback or connection error', async () => {
   await page.route('**/Images/**', route => {

@@ -1,11 +1,11 @@
 # Installed Samsung TV app
 
 Moonfin TV is a small, locally bundled Jellyfin client for Samsung TVs, targeting
-Tizen 2.4 and newer, including the 2016 UN55KS8500. It uses a near-black background,
-charcoal surfaces, a left sidebar, poster browsing and title screens with remote
+Tizen 2.4 and newer, including the 2016 UN55KS8500. It uses a black background,
+charcoal controls, a left sidebar, poster browsing and title screens with remote
 navigation. A small, low-opacity artwork tint follows the focused Home title and
-fades into the dark base behind the rows. It uses a bounded 640px image and simple
-gradients, with no CSS filters or animation. Missing artwork leaves a plain dark
+fades into the black background behind the rows. It uses a bounded 640px image and simple
+gradients, with no CSS filters or animation. Missing artwork leaves a plain black
 background. Settings defaults to **Red** (red accent) and also offers **Moonfin** (blue accent),
 remembered on this TV. It omits the full theme editor, games and other extras. It runs ES5
 JavaScript without Flutter, WebAssembly, service workers or web fonts.
@@ -151,8 +151,29 @@ Probes never include saved login tokens and cancel when leaving the screen.
 ## Install or update with Apps2Samsung
 
 The initial package was successfully installed and launched on the UN55KS8500
-using Apps2Samsung's account-free Tizen certificate. Version 0.2.172 keeps the same
+using Apps2Samsung's account-free Tizen certificate. Version 0.2.178 keeps the same
 package ID, `MnfTV2016x.MoonfinTV`, and appears as **Moonfin TV**.
+
+Version 0.2.178 preserves your scroll position when a card is partly visible
+and stays in place. Home updates the background when a title disappears,
+even if the remote is on the sidebar.
+
+Version 0.2.177 keeps the selected card in view when Home reorders titles.
+If that card disappears, the TV picks a visible replacement or waits for
+the next section to load when Home is temporarily empty.
+
+Version 0.2.176 keeps Home at your scroll position when a watch section
+refreshes after you click a heading or leave a card near the screen edge.
+
+Version 0.2.175 keeps rewatches available when the library understates
+the runtime. A Home refresh preserves your scroll position and restores
+the selected card when you dismiss the exit dialog.
+
+Version 0.2.174 refreshes Continue watching and Up next when you return
+to Home after the TV suspends the app. Finished episodes stay out of
+Up next. You can still resume a rewatch from Continue watching.
+
+Version 0.2.173 uses a pure black background in both Samsung app themes.
 
 Version 0.2.172 preserves your resume position if you skip a title
 before it starts and stop while the next one loads. During a skip,

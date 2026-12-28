@@ -127,9 +127,16 @@
     notice.textContent = message; notice.hidden = false; clearTimeout(noticeTimer);
     noticeTimer = setTimeout(function () { notice.hidden = true; }, 6500);
   }
-  function focus(node) {
+  function focus(node, preserveScroll) {
     // Background requests can finish while the exit confirmation is open.
     if (!node || (exitDialog && !exitDialog.contains(node)) || (selectEdit && !selectEdit.popup.contains(node)) || (!player.hidden && !player.contains(node))) { return; }
+    if (preserveScroll) {
+      var scroll = window.pageYOffset;
+      node.focus({ preventScroll: true });
+      // Older TV browsers ignore preventScroll.
+      if (window.pageYOffset !== scroll) { window.scrollTo(0, scroll); }
+      return;
+    }
     node.focus();
     var rect = node.getBoundingClientRect();
     if (player.hidden && (rect.top < 20 || rect.bottom > window.innerHeight - 30)) {
@@ -165,7 +172,7 @@
     catch (ignore) { setTimeout(function () { finish({ message: 'The server address is invalid or unsupported by this browser.' }); }, 0); return xhr; }
     // Allow live-tuner allocation to finish so cancellation can close its stream.
     xhr.timeout = path.indexOf('/PlaybackInfo') >= 0 ? (platform && !(body && body.AutoOpenLiveStream) ? 15000 : 90000) : 20000;
-    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.172' : '0.1.0') + '"';
+    var auth = 'MediaBrowser Client="' + (platform ? 'Moonfin TV' : 'Moonfin TV Browser') + '", Device="' + (platform ? 'Samsung TV' : 'TV Browser') + '", DeviceId="' + quote(deviceId) + '", Version="' + (platform ? '0.2.178' : '0.1.0') + '"';
     if (requestSession && !anonymous) { auth += ', Token="' + quote(requestSession.token) + '"'; }
     xhr.setRequestHeader('Authorization', auth);
     xhr.setRequestHeader('Accept', 'application/json');
@@ -1599,8 +1606,10 @@
     var wrap = el('div', 'home-ambient'); wrap.hidden = true; wrap.setAttribute('aria-hidden', 'true');
     wrap.appendChild(el('div', 'ambient-side')); wrap.appendChild(el('div', 'ambient-bottom'));
     main.appendChild(wrap);
-    function select(item) {
+    function select(item, refreshing) {
       if (current !== generation || !session) { return; }
+      select.item = item;
+      item = item || {};
       var id = item.Id, tags = item.BackdropImageTags, type = 'Backdrop/0';
       if ((!tags || !tags.length) && item.ParentBackdropItemId && item.ParentBackdropImageTags) {
         id = item.ParentBackdropItemId; tags = item.ParentBackdropImageTags;
@@ -1609,11 +1618,14 @@
       if (!tag) { id = item.Id; tag = item.ImageTags && item.ImageTags.Primary; type = 'Primary'; }
       if (!id || !tag) {
         selected = ''; wrap.hidden = true;
+        if (picture) { wrap.removeChild(picture); picture = null; }
         if (pending) { pending.onload = null; pending.onerror = null; pending.removeAttribute('src'); pending = null; }
         return;
       }
       var key = id + ':' + type + ':' + tag;
-      if (key === selected) { return; } selected = key; select.hasSelection = true;
+      if (key === selected) { return; } selected = key;
+      // A removed title should not linger while its replacement downloads.
+      if (refreshing) { wrap.hidden = true; }
       // One small decorative image. No canvas sampling, CSS filters or animation
       // on older TVs. A stale image must not repaint another title or screen.
       if (pending) { pending.onload = null; pending.onerror = null; pending.removeAttribute('src'); }
@@ -1630,9 +1642,7 @@
     return select;
   }
   function renderHome() {
-    var ambience = homeAmbience();
-    var changes = Object.create(null);
-    capturePendingProgress(changes);
+    var ambience = homeAmbience(), shelfItems = [];
     var saved = screenFocus[routeKey(route)], waitingForShelf = saved && saved.key && saved.shelf;
     // The first available shelf gets immediate keyboard focus. Until the
     // viewer moves, prefer earlier shelves as their requests finish.
@@ -1643,52 +1653,122 @@
       initialCard.onblur = function () { initialCard = null; this.onblur = null; };
     }
     heading('What are we watching?', 'Pick up where you left off, or explore your library.');
-    var current = generation, user = encodeURIComponent(session.userId), pending = 4, totalItems = 0, errors = 0;
+    var current = generation, user = encodeURIComponent(session.userId), pending = 4, empty = null;
+    var waitingForCard = false;
+    function inView(card) {
+      var bounds = card.getBoundingClientRect();
+      return bounds.top > -1 && bounds.bottom < window.innerHeight + 1;
+    }
+    function fallbackCard(content) {
+      var local = content.querySelector('.card');
+      if (local && inView(local)) { return local; }
+      var candidates = main.querySelectorAll('.card'), i;
+      for (i = 0; i < candidates.length; i++) {
+        if (inView(candidates[i])) { return candidates[i]; }
+      }
+      return local || candidates[0] || main;
+    }
     function shelf(title, path, params, hideCompleted) {
+      var slot = shelfItems.length;
+      shelfItems.push([]);
       var section = el('section', 'row home-section'); section.setAttribute('data-shelf', title);
       section.appendChild(el('h2', '', title));
       var content = el('div', '', 'Loading titles…'); section.appendChild(content); main.appendChild(section);
-      request('GET', path, params, null, function (error, result) {
-        if (current !== generation) { return; }
-        var active = document.activeElement;
+      var serial = 0, loaded = false;
+      function load() {
+        var read = ++serial, changes = Object.create(null);
+        capturePendingProgress(changes);
+        request('GET', path, params, null, function (error, result) {
+          if (current !== generation || read !== serial || (loaded && error)) { return; }
+          display(error, result, changes);
+        });
+      }
+      function display(error, result, changes) {
+        // The exit dialog owns focus, but its return card can be replaced too.
+        var active = exitDialog ? exitFocus : document.activeElement;
         var anchor = active && main.contains(active) && active.hasAttribute('data-focus-key') && active;
+        var replacingFocus = content.contains(active), replacement;
         var untouched = anchor && anchor === initialCard && window.pageYOffset === initialScroll;
-        var top = anchor && anchor.getBoundingClientRect().top;
+        var rect = anchor && anchor.getBoundingClientRect();
+        var offscreen = rect && (rect.bottom <= 0 || rect.top >= window.innerHeight);
+        var initialLoad = !loaded;
         clear(content);
-        if (error) { errors++; errorBox(content, error.message, function () { renderRoute(); }); }
+        if (error) { errorBox(content, error.message, function () { renderRoute(); }); }
         else {
           var items = (result && result.Items || []).filter(function (item) {
             var progress = pendingProgress(item.Id) || changes[item.Id];
             applyProgress(item, progress);
-            return !(hideCompleted && progress && progress.Played && progress.PlaybackPositionTicks === 0);
+            if (!hideCompleted || !item.UserData || !item.UserData.Played) { return true; }
+            // Keep rewatches in Continue watching. PlaybackInfo confirms the
+            // actual duration of a longer cut or a growing recording.
+            return path !== '/Shows/NextUp' && !!resumePosition(item, true);
           });
-          if (!items.length) { section.hidden = true; }
-          else {
-            totalItems += items.length;
-            cards(content, items, ambience);
-            if (!ambience.hasSelection) { ambience(items[0]); }
+          section.hidden = !items.length;
+          if (items.length) {
+            var grid = cards(content, items, ambience);
+            if (replacingFocus && anchor) {
+              var key = anchor.getAttribute('data-focus-key');
+              items.forEach(function (item, i) { if (item.Id === key) { replacement = grid.children[i]; } });
+            }
+          }
+          // Sidebar focus leaves the last card's artwork in place. Only the
+          // shelf that supplied that card should update it on refresh.
+          var previous = shelfItems[slot];
+          shelfItems[slot] = items;
+          if (!ambience.item || previous.indexOf(ambience.item) !== -1) {
+            var artwork = items[0], i;
+            if (ambience.item) {
+              items.forEach(function (item) { if (item.Id === ambience.item.Id) { artwork = item; } });
+            }
+            for (i = 0; !artwork && i < shelfItems.length; i++) { artwork = shelfItems[i][0]; }
+            ambience(artwork, true);
           }
         }
-        pending--;
-        if (!pending && !totalItems && !errors) { main.appendChild(el('p', 'muted', 'No titles are available in your library yet.')); }
-        if (untouched) {
-          var first = main.querySelector('.card');
+        if (initialLoad) { pending--; loaded = true; }
+        var first = main.querySelector('.card');
+        if (!pending && !first && !main.querySelector('.error') && !empty) {
+          empty = el('p', 'muted', 'No titles are available in your library yet.'); main.appendChild(empty);
+        } else if (first && empty) { main.removeChild(empty); empty = null; }
+        // The watch sections finish independently. Only reclaim focus if we
+        // parked it on main because the last selected card disappeared.
+        if (active !== main) { waitingForCard = false; }
+        if (replacingFocus || (waitingForCard && first)) {
+          // An unchanged card may have been scrolled partly out of view.
+          var keepPosition = replacement && (offscreen || Math.abs(replacement.getBoundingClientRect().top - rect.top) < 1);
+          replacement = replacement || fallbackCard(content);
+          waitingForCard = replacement === main;
+          if (exitDialog) { exitFocus = replacement; }
+          else { focus(replacement, waitingForCard || keepPosition || inView(replacement)); }
+        } else if (untouched) {
           if (first !== anchor) {
             window.scrollTo(0, 0);
             focus(first);
             if (pending) { rememberInitialFocus(); }
           }
-        } else if (anchor && document.activeElement === anchor) {
+        } else if (anchor && !offscreen && document.activeElement === anchor) {
           // Preserve a restored cursor or one the viewer has already moved.
-          window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+          window.scrollBy(0, anchor.getBoundingClientRect().top - rect.top);
         }
         if (waitingForShelf === title) { waitingForShelf = null; }
-        if ((!pending || (totalItems && !waitingForShelf)) &&
+        // Only initial navigation should select a card when none has focus.
+        if (initialLoad && (!pending || (first && !waitingForShelf)) &&
             (document.activeElement === main || document.activeElement === document.body)) {
           restoreFocus();
           if (pending && !(saved && saved.key) && document.activeElement.hasAttribute('data-focus-key')) { rememberInitialFocus(); }
         }
-      });
+      }
+      // Progress can change on another device while this screen is suspended.
+      // Leave the other shelves and their remote cursor in place on return.
+      function onVisibility() {
+        initialCard = null;
+        if (!document.hidden) { load(); }
+      }
+      if (hideCompleted) {
+        params.EnableUserData = true;
+        document.addEventListener('visibilitychange', onVisibility);
+        screenCleanup.push(function () { document.removeEventListener('visibilitychange', onVisibility); });
+      }
+      load();
     }
     var fields = 'PrimaryImageAspectRatio,Overview';
     shelf('Continue watching', '/Users/' + user + '/Items/Resume', { Limit: 12, MediaTypes: 'Video', Fields: fields, ImageTypeLimit: 1, EnableImageTypes: 'Primary,Backdrop' }, true);
