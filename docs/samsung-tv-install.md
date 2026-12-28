@@ -150,6 +150,11 @@ Probes never include saved login tokens and cancel when leaving the screen.
 
 ## Install or update with Apps2Samsung
 
+The [Homelab web deployment](../README.md#deploying-this-fork-to-moonbase)
+updates the PWA and TV browser. To update the installed app, select the
+[Samsung package](../installers/samsung/Moonfin-TV.wgt) from the desired
+Moonfin-Core revision in Apps2Samsung.
+
 The initial package was successfully installed and launched on the UN55KS8500
 using Apps2Samsung's account-free Tizen certificate. Version 0.2.178 keeps the same
 package ID, `MnfTV2016x.MoonfinTV`, and appears as **Moonfin TV**.
